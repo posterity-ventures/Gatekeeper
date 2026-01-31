@@ -4,6 +4,7 @@ services:
       context: .
       dockerfile: api/Dockerfile
     environment:
+      GK_ENV: "${GK_ENV:-dev}"
       GK_ADDR: ":8080"
       GK_RULEPACK_DIR: "/app/rulepacks/default"
       GK_PUBKEY_PATH: "/app/rulepacks/dev-pubkey/public.pem"
@@ -39,6 +40,7 @@ services:
       context: .
       dockerfile: runner/Dockerfile
     environment:
+      GK_ENV: "${GK_ENV:-dev}"
       GK_RUNNER_SHARED_SECRET: "${GK_RUNNER_SHARED_SECRET:-dev-secret-change-me}"
     user: "1000:1000"
     read_only: true

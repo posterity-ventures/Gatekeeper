@@ -6,9 +6,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -16,6 +18,7 @@ import (
 const (
 	defaultTimeoutSeconds = 5
 	defaultMaxOutputBytes = 64 * 1024
+	defaultMaxWriteBytes  = 64 * 1024
 )
 
 var workspaceRoot = "/workspace"
@@ -26,6 +29,7 @@ const (
 	reasonSymlinkEscape                 = "symlink_escape"
 	reasonSymlinkResolutionFailed       = "symlink_resolution_failed"
 	reasonParentSymlinkResolutionFailed = "parent_symlink_resolution_failed"
+	reasonFsWritePayloadTooLarge        = "fs_write_payload_too_large"
 )
 
 var escapeBinaries = map[string]struct{}{
@@ -146,7 +150,7 @@ func RunFs(req FsRequest) (*FsResponse, error) {
 			Bytes:   len(data),
 		}, nil
 	case "write":
-		payload, err := base64.StdEncoding.DecodeString(req.DataB64)
+		payload, err := decodeBase64Limited(req.DataB64, maxWriteBytes())
 		if err != nil {
 			return nil, err
 		}
@@ -220,6 +224,34 @@ func pathWithinRoot(path, root string) bool {
 		return true
 	}
 	return strings.HasPrefix(path, root+string(filepath.Separator))
+}
+
+func maxWriteBytes() int {
+	val := strings.TrimSpace(os.Getenv("GK_MAX_FS_WRITE_BYTES"))
+	if val == "" {
+		return defaultMaxWriteBytes
+	}
+	parsed, err := strconv.Atoi(val)
+	if err != nil || parsed <= 0 {
+		return defaultMaxWriteBytes
+	}
+	return parsed
+}
+
+func decodeBase64Limited(input string, maxBytes int) ([]byte, error) {
+	if maxBytes <= 0 {
+		return nil, errors.New(reasonFsWritePayloadTooLarge)
+	}
+	decoder := base64.NewDecoder(base64.StdEncoding, strings.NewReader(input))
+	limited := io.LimitReader(decoder, int64(maxBytes)+1)
+	payload, err := io.ReadAll(limited)
+	if err != nil {
+		return nil, err
+	}
+	if len(payload) > maxBytes {
+		return nil, errors.New(reasonFsWritePayloadTooLarge)
+	}
+	return payload, nil
 }
 
 func isEscapeBinary(argv0 string) bool {

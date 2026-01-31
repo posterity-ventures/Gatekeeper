@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -11,12 +12,25 @@ import (
 )
 
 const (
-	runnerAuthHeader        = "X-Gatekeeper-Runner-Token"
-	runnerAuthFailureReason = "runner_auth_failed"
+	runnerAuthHeader          = "X-Gatekeeper-Runner-Token"
+	runnerAuthFailureReason   = "runner_auth_failed"
+	defaultDevSecret          = "dev-secret-change-me"
+	reasonRunnerSecretInvalid = "runner_secret_invalid"
 )
 
 func main() {
+	gkEnv := os.Getenv("GK_ENV")
+	if gkEnv == "" {
+		gkEnv = "dev"
+	}
 	sharedSecret := os.Getenv("GK_RUNNER_SHARED_SECRET")
+	warn, err := validateRunnerSecret(gkEnv, sharedSecret)
+	if err != nil {
+		log.Fatalf("FATAL: %s: %v", reasonRunnerSecretInvalid, err)
+	}
+	if warn {
+		log.Println("WARN: default dev secret in use; override GK_RUNNER_SHARED_SECRET")
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", handleHealthz)
 	mux.HandleFunc("/v1/exec/shell", requireRunnerAuth(sharedSecret, handleShell))
@@ -73,6 +87,16 @@ func handleFs(w http.ResponseWriter, r *http.Request) {
 
 func handleNet(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "network disabled", http.StatusForbidden)
+}
+
+func validateRunnerSecret(env, secret string) (bool, error) {
+	if env != "dev" && (secret == "" || secret == defaultDevSecret) {
+		return false, fmt.Errorf("%s: GK_ENV=%s requires non-default GK_RUNNER_SHARED_SECRET", reasonRunnerSecretInvalid, env)
+	}
+	if env == "dev" && secret == defaultDevSecret {
+		return true, nil
+	}
+	return false, nil
 }
 
 func handleHealthz(w http.ResponseWriter, r *http.Request) {

@@ -119,3 +119,32 @@ func TestRunFsWriteOK(t *testing.T) {
 		t.Fatalf("expected file to exist: %v", err)
 	}
 }
+
+func TestRunFsWritePayloadTooLarge(t *testing.T) {
+	root := t.TempDir()
+	oldRoot := workspaceRoot
+	workspaceRoot = root
+	defer func() { workspaceRoot = oldRoot }()
+
+	oldEnv := os.Getenv("GK_MAX_FS_WRITE_BYTES")
+	if err := os.Setenv("GK_MAX_FS_WRITE_BYTES", "4"); err != nil {
+		t.Fatalf("setenv failed: %v", err)
+	}
+	defer func() {
+		_ = os.Setenv("GK_MAX_FS_WRITE_BYTES", oldEnv)
+	}()
+
+	payload := base64.StdEncoding.EncodeToString([]byte("hello"))
+	path := filepath.Join(root, "too-big.txt")
+	_, err := RunFs(FsRequest{
+		Op:      "write",
+		Path:    path,
+		DataB64: payload,
+	})
+	if err == nil {
+		t.Fatalf("expected error for oversized payload")
+	}
+	if err.Error() != reasonFsWritePayloadTooLarge {
+		t.Fatalf("expected reason %q, got %q", reasonFsWritePayloadTooLarge, err.Error())
+	}
+}
