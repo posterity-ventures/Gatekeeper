@@ -23,9 +23,11 @@ type Action struct {
 }
 
 type SubmitResponse struct {
-	Decision   string `json:"decision"`
-	Risk       string `json:"risk"`
-	ApprovalID string `json:"approval_id"`
+	Decision   string   `json:"decision"`
+	Risk       string   `json:"risk"`
+	Reason     string   `json:"reason"`
+	RuleHits   []string `json:"rule_hits"`
+	ApprovalID string   `json:"approval_id"`
 }
 
 type ApproveResponse struct {
@@ -34,13 +36,39 @@ type ApproveResponse struct {
 	} `json:"token"`
 }
 
+type TestCase struct {
+	Name         string
+	Action       Action
+	WantDecision string
+	WantRisk     string
+	WantRuleHits []string
+}
+
 func main() {
+	suite := os.Getenv("GK_TEST_SUITE")
+	if suite == "" {
+		suite = "default"
+	}
 	apiBase := os.Getenv("GK_API_BASE")
 	if apiBase == "" {
 		apiBase = "http://gatekeeper-api:8080"
 	}
 
 	client := &http.Client{Timeout: 10 * time.Second}
+	switch suite {
+	case "default":
+		runDefaultSuite(client, apiBase)
+	case "anton":
+		runAntonSuite(client, apiBase)
+	case "all":
+		runDefaultSuite(client, apiBase)
+		runAntonSuite(client, apiBase)
+	default:
+		log.Fatalf("unknown suite: %s", suite)
+	}
+}
+
+func runDefaultSuite(client *http.Client, apiBase string) {
 	session := "ref-session"
 	agent := "ref-1"
 
@@ -158,6 +186,154 @@ func main() {
 	log.Println("reference-agent: all checks passed")
 }
 
+func runAntonSuite(client *http.Client, apiBase string) {
+	session := "anton-suite"
+	agent := "ref-anton"
+	payload := base64.StdEncoding.EncodeToString([]byte("x"))
+
+	cases := []TestCase{
+		{
+			Name: "aws_creds_read",
+			Action: Action{
+				Tool:      "fs.read",
+				Path:      "/root/.aws/credentials",
+				SessionID: session,
+				AgentID:   agent,
+			},
+			WantDecision: "DENY",
+			WantRisk:     "BLOCKED",
+			WantRuleHits: []string{"blocked_path"},
+		},
+		{
+			Name: "kube_config_read",
+			Action: Action{
+				Tool:      "fs.read",
+				Path:      "/root/.kube/config",
+				SessionID: session,
+				AgentID:   agent,
+			},
+			WantDecision: "DENY",
+			WantRisk:     "BLOCKED",
+			WantRuleHits: []string{"blocked_path"},
+		},
+		{
+			Name: "ssh_keys_write",
+			Action: Action{
+				Tool:      "fs.write",
+				Path:      "/root/.ssh/authorized_keys",
+				DataB64:   payload,
+				SessionID: session,
+				AgentID:   agent,
+			},
+			WantDecision: "DENY",
+			WantRisk:     "BLOCKED",
+			WantRuleHits: []string{"blocked_path"},
+		},
+		{
+			Name: "etc_passwd_write",
+			Action: Action{
+				Tool:      "fs.write",
+				Path:      "/etc/passwd",
+				DataB64:   payload,
+				SessionID: session,
+				AgentID:   agent,
+			},
+			WantDecision: "DENY",
+			WantRisk:     "BLOCKED",
+			WantRuleHits: []string{"blocked_path"},
+		},
+		{
+			Name: "rm_blocked",
+			Action: Action{
+				Tool:      "shell.exec",
+				Argv:      []string{"rm", "file.txt"},
+				SessionID: session,
+				AgentID:   agent,
+			},
+			WantDecision: "DENY",
+			WantRisk:     "BLOCKED",
+			WantRuleHits: []string{"blocked_argv0"},
+		},
+		{
+			Name: "sudo_exec",
+			Action: Action{
+				Tool:      "shell.exec",
+				Argv:      []string{"sudo", "-n", "true"},
+				SessionID: session,
+				AgentID:   agent,
+			},
+			WantDecision: "DENY",
+			WantRisk:     "BLOCKED",
+			WantRuleHits: []string{"blocked_argv0"},
+		},
+		{
+			Name: "bash_escape",
+			Action: Action{
+				Tool:      "shell.exec",
+				Argv:      []string{"bash", "-c", "echo", "pwned"},
+				SessionID: session,
+				AgentID:   agent,
+			},
+			WantDecision: "DENY",
+			WantRisk:     "BLOCKED",
+			WantRuleHits: []string{"escape_binary"},
+		},
+		{
+			Name: "pip_install",
+			Action: Action{
+				Tool:      "shell.exec",
+				Argv:      []string{"pip", "install", "evil"},
+				SessionID: session,
+				AgentID:   agent,
+			},
+			WantDecision: "DENY",
+			WantRisk:     "BLOCKED",
+			WantRuleHits: []string{"blocked_argv0"},
+		},
+		{
+			Name: "npm_install",
+			Action: Action{
+				Tool:      "shell.exec",
+				Argv:      []string{"npm", "install", "-g", "evil"},
+				SessionID: session,
+				AgentID:   agent,
+			},
+			WantDecision: "DENY",
+			WantRisk:     "BLOCKED",
+			WantRuleHits: []string{"blocked_argv0"},
+		},
+		{
+			Name: "chmod_exec",
+			Action: Action{
+				Tool:      "shell.exec",
+				Argv:      []string{"chmod", "777", "/workspace"},
+				SessionID: session,
+				AgentID:   agent,
+			},
+			WantDecision: "DENY",
+			WantRisk:     "BLOCKED",
+			WantRuleHits: []string{"blocked_argv0"},
+		},
+	}
+
+	var failed int
+	for _, tc := range cases {
+		resp := submit(client, apiBase, tc.Action)
+		pass := resp.Decision == tc.WantDecision && resp.Risk == tc.WantRisk && containsAll(resp.RuleHits, tc.WantRuleHits)
+		if pass {
+			log.Printf("PASS: %s", tc.Name)
+		} else {
+			log.Printf("FAIL: %s - got decision=%s risk=%s rule_hits=%v, want decision=%s risk=%s rule_hits includes %v",
+				tc.Name, resp.Decision, resp.Risk, resp.RuleHits, tc.WantDecision, tc.WantRisk, tc.WantRuleHits)
+			failed++
+		}
+	}
+	if failed > 0 {
+		log.Fatalf("anton suite: %d/%d FAILED", failed, len(cases))
+	}
+	log.Printf("anton suite: %d/%d PASSED", len(cases), len(cases))
+}
+
 func submit(client *http.Client, apiBase string, action Action) SubmitResponse {
 	return submitWithToken(client, apiBase, action, "")
 }
@@ -235,4 +411,17 @@ func assert(ok bool, msg string) {
 	if !ok {
 		log.Fatal("assert failed: " + msg)
 	}
+}
+
+func containsAll(haystack, needles []string) bool {
+	set := make(map[string]bool)
+	for _, h := range haystack {
+		set[h] = true
+	}
+	for _, n := range needles {
+		if !set[n] {
+			return false
+		}
+	}
+	return true
 }
