@@ -29,6 +29,11 @@ h1 {
   border: 1px solid #222837;
 }
 
+.notice {
+  border-color: #2f477a;
+  background: #121827;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
@@ -49,6 +54,12 @@ td {
 .subtle {
   color: #8c96aa;
   font-size: 12px;
+}
+
+.error {
+  color: #ff9a9a;
+  font-size: 12px;
+  margin-bottom: 12px;
 }
 
 .empty {

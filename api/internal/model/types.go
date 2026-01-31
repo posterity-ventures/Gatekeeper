@@ -46,19 +46,27 @@ const (
 	ApprovalDenied   ApprovalStatus = "denied"
 )
 
+const (
+	ApprovalModeOneShotRunNow   = "one_shot_run_now"
+	ApprovalModeScopedGrantOnly = "scoped_grant_only"
+)
+
 type Approval struct {
-	ID         string         `json:"id"`
-	Action     Action         `json:"action"`
-	ActionHash string         `json:"action_hash"`
-	Risk       string         `json:"risk"`
-	Reason     string         `json:"reason,omitempty"`
-	RuleHits   []string       `json:"rule_hits"`
-	Status     ApprovalStatus `json:"status"`
-	AskedAt    time.Time      `json:"asked_at"`
-	DecidedAt  *time.Time     `json:"decided_at,omitempty"`
-	Decision   string         `json:"decision,omitempty"`
-	Mode       string         `json:"mode,omitempty"`
-	TokenID    string         `json:"token_id,omitempty"`
+	ID                 string         `json:"id"`
+	Action             Action         `json:"action"`
+	ActionHash         string         `json:"action_hash"`
+	Risk               string         `json:"risk"`
+	Reason             string         `json:"reason,omitempty"`
+	RuleHits           []string       `json:"rule_hits"`
+	Status             ApprovalStatus `json:"status"`
+	AskedAt            time.Time      `json:"asked_at"`
+	DecidedAt          *time.Time     `json:"decided_at,omitempty"`
+	Decision           string         `json:"decision,omitempty"`
+	ApprovalMode       string         `json:"approval_mode,omitempty"`
+	ExecutedOnApproval bool           `json:"executed_on_approval,omitempty"`
+	TokenConsumed      bool           `json:"token_consumed,omitempty"`
+	Mode               string         `json:"mode,omitempty"`
+	TokenID            string         `json:"token_id,omitempty"`
 }
 
 type Scope struct {

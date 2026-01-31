@@ -27,7 +27,7 @@ func New(reg *prometheus.Registry) *Metrics {
 		ApprovalsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gk_approvals_total",
 			Help: "Total approval decisions.",
-		}, []string{"decision"}),
+		}, []string{"decision", "mode"}),
 		ExecutionSeconds: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "gk_execution_seconds_bucket",
 			Help:    "Execution duration by tool and decision.",

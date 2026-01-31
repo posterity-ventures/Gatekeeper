@@ -48,6 +48,10 @@ GK_UNSAFE_DEV_MODE=1 docker compose up --build
 Tokens only satisfy policy decisions that are `ASK`. They never override `DENY`
 or `BLOCKED`. If an action should be approvable, the policy must return `ASK`.
 
+Approvals support two modes: `scoped_grant_only` mints a scoped capability token
+only (no execution), while `one_shot_run_now` executes immediately and consumes
+the token on approval.
+
 ## Core Endpoints
 
 - `POST /v1/actions/submit`

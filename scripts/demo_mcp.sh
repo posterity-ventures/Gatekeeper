@@ -40,10 +40,10 @@ if [[ -z "$APPROVAL_ID" || "$APPROVAL_ID" == "null" ]]; then
 fi
 
 echo "==> Approve in UI at http://localhost:3000 (approval_id: $APPROVAL_ID)"
-echo "   IMPORTANT: select a SCOPED approval with:"
+echo "   IMPORTANT: click 'Grant capability (scoped)' with:"
 echo "   - scope.tool = fs.write"
 echo "   - scope.paths = /workspace/**"
-echo "   - uses >= 2 (approval executes once immediately)"
+echo "   - uses = 1"
 echo "Press Enter after approving..."
 read -r
 
@@ -67,7 +67,7 @@ LIST2=$(curl -sS -X POST http://localhost:8081/mcp \
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{"session_id":"demo","agent_id":"demo-agent"}}')
 
 if ! echo "$LIST2" | jq -e '.result.tools[] | select(.name=="fs.write")' >/dev/null; then
-  fail "fs.write not listed; approve with a scoped token (uses >= 2) and rerun"
+  fail "fs.write not listed; approve with a scoped token (uses=1) and rerun"
 fi
 
 echo "==> tools/call fs.write with token"

@@ -8,6 +8,9 @@ const defaultScope = JSON.stringify(
   2
 );
 
+const isOneShotMode = (mode) =>
+  mode === "one_shot_run_now" || mode === "one_shot";
+
 function useEventStream(onEvent) {
   useEffect(() => {
     const es = new EventSource(`${API_BASE}/v1/events`);
@@ -30,10 +33,11 @@ export default function App() {
   const [tokens, setTokens] = useState([]);
   const [events, setEvents] = useState([]);
   const [activeApproval, setActiveApproval] = useState(null);
-  const [mode, setMode] = useState("one_shot");
   const [ttlSeconds, setTtlSeconds] = useState(300);
   const [uses, setUses] = useState(1);
   const [scopeJson, setScopeJson] = useState(defaultScope);
+  const [approvalOutcome, setApprovalOutcome] = useState(null);
+  const [modalError, setModalError] = useState("");
 
   const refreshApprovals = async () => {
     const res = await fetch(`${API_BASE}/v1/approvals/pending`);
@@ -66,31 +70,74 @@ export default function App() {
 
   const openApproval = (approval) => {
     setActiveApproval(approval);
-    setMode("one_shot");
     setTtlSeconds(300);
     setUses(1);
     setScopeJson(defaultScope);
+    setModalError("");
   };
 
-  const approve = async () => {
+  const approve = async (approvalMode) => {
     if (!activeApproval) return;
+    setModalError("");
     const payload = {
-      mode,
+      mode: approvalMode,
       ttl_seconds: Number(ttlSeconds),
       uses: Number(uses),
     };
-    if (mode === "scoped") {
-      payload.scope = JSON.parse(scopeJson);
+    if (approvalMode === "scoped_grant_only") {
+      try {
+        payload.scope = JSON.parse(scopeJson);
+      } catch {
+        setModalError("Scope must be valid JSON for scoped grants.");
+        return;
+      }
     }
-    await fetch(`${API_BASE}/v1/approvals/${activeApproval.id}/approve`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
+    const res = await fetch(
+      `${API_BASE}/v1/approvals/${activeApproval.id}/approve`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }
+    );
+    const raw = await res.text();
+    let data;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      data = null;
+    }
+    if (!res.ok) {
+      const reason = data?.reason || data?.error || raw || "Approval failed.";
+      setModalError(reason);
+      return;
+    }
+    setApprovalOutcome(data);
     setActiveApproval(null);
     refreshApprovals();
     refreshTokens();
   };
+
+  const approvalSummary = useMemo(() => {
+    if (!approvalOutcome) return null;
+    if (approvalOutcome.executed_on_approval) {
+      const exitCode = approvalOutcome.result?.exit_code;
+      return {
+        title: "Executed",
+        detail:
+          typeof exitCode === "number"
+            ? `exit_code=${exitCode}`
+            : "Execution completed.",
+      };
+    }
+    const usesRemaining = approvalOutcome.token?.uses_remaining;
+    return {
+      title: "Capability granted",
+      detail: `token_id=${approvalOutcome.token_id || "n/a"} uses_remaining=${
+        usesRemaining ?? "n/a"
+      }`,
+    };
+  }, [approvalOutcome]);
 
   const deny = async (approvalId) => {
     await fetch(`${API_BASE}/v1/approvals/${approvalId}/deny`, {
@@ -107,6 +154,12 @@ export default function App() {
         <h1>Gatekeeper</h1>
         <div className="subtle">Approvals pending: {pendingCount}</div>
       </header>
+      {approvalSummary && (
+        <section className="panel notice">
+          <h2>{approvalSummary.title}</h2>
+          <div className="mono">{approvalSummary.detail}</div>
+        </section>
+      )}
 
       <section className="panel">
         <h2>Pending Approvals</h2>
@@ -164,7 +217,7 @@ export default function App() {
                   <td className="mono">{t.token_id.slice(0, 8)}</td>
                   <td>{t.mode}</td>
                   <td className="mono">
-                    {t.mode === "one_shot"
+                    {isOneShotMode(t.mode)
                       ? t.action_hash?.slice(0, 12)
                       : JSON.stringify(t.scope)}
                   </td>
@@ -194,13 +247,7 @@ export default function App() {
         <div className="modal-backdrop">
           <div className="modal">
             <h3>Approve {activeApproval.id.slice(0, 8)}</h3>
-            <div className="field">
-              <label>Mode</label>
-              <select value={mode} onChange={(e) => setMode(e.target.value)}>
-                <option value="one_shot">One-shot (action_hash)</option>
-                <option value="scoped">Scoped</option>
-              </select>
-            </div>
+            {modalError && <div className="error">{modalError}</div>}
             <div className="field">
               <label>TTL seconds</label>
               <input
@@ -219,18 +266,28 @@ export default function App() {
                 min="1"
               />
             </div>
-            {mode === "scoped" && (
-              <div className="field">
-                <label>Scope (JSON)</label>
-                <textarea
-                  value={scopeJson}
-                  onChange={(e) => setScopeJson(e.target.value)}
-                  rows="6"
-                />
-              </div>
-            )}
+            <div className="field">
+              <label>Scope (JSON, required for scoped grants)</label>
+              <textarea
+                value={scopeJson}
+                onChange={(e) => setScopeJson(e.target.value)}
+                rows="6"
+              />
+            </div>
+            <div className="field subtle">
+              Grant capability mints a scoped token and does not execute.
+              Approve & run once executes immediately and consumes the token.
+            </div>
             <div className="actions">
-              <button onClick={approve}>Approve</button>
+              <button onClick={() => approve("scoped_grant_only")}>
+                Grant capability (scoped)
+              </button>
+              <button
+                className="secondary"
+                onClick={() => approve("one_shot_run_now")}
+              >
+                Approve & run once
+              </button>
               <button
                 className="secondary"
                 onClick={() => setActiveApproval(null)}

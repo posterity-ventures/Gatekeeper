@@ -19,7 +19,7 @@ func TestOneShotTokenConsume(t *testing.T) {
 	token := model.Token{
 		SessionID:     "s1",
 		AgentID:       "a1",
-		Mode:          "one_shot",
+		Mode:          model.ApprovalModeOneShotRunNow,
 		ActionHash:    hash,
 		TTLSeconds:    60,
 		UsesRemaining: 1,
@@ -45,7 +45,7 @@ func TestOneShotTokenConsume(t *testing.T) {
 func TestScopedTokenPaths(t *testing.T) {
 	store := NewStore()
 	token := model.Token{
-		Mode:          "scoped",
+		Mode:          model.ApprovalModeScopedGrantOnly,
 		TTLSeconds:    60,
 		UsesRemaining: 2,
 		Scope: &model.Scope{
@@ -76,7 +76,7 @@ func TestListScopedBySession(t *testing.T) {
 	store := NewStore()
 	scoped1 := store.Issue(model.Token{
 		SessionID:     "s1",
-		Mode:          "scoped",
+		Mode:          model.ApprovalModeScopedGrantOnly,
 		TTLSeconds:    60,
 		UsesRemaining: 1,
 		Scope: &model.Scope{
@@ -86,7 +86,7 @@ func TestListScopedBySession(t *testing.T) {
 	})
 	_ = store.Issue(model.Token{
 		SessionID:     "s2",
-		Mode:          "scoped",
+		Mode:          model.ApprovalModeScopedGrantOnly,
 		TTLSeconds:    60,
 		UsesRemaining: 1,
 		Scope: &model.Scope{
@@ -96,7 +96,7 @@ func TestListScopedBySession(t *testing.T) {
 	})
 	_ = store.Issue(model.Token{
 		SessionID:     "s1",
-		Mode:          "one_shot",
+		Mode:          model.ApprovalModeOneShotRunNow,
 		ActionHash:    "sha256:abc",
 		TTLSeconds:    60,
 		UsesRemaining: 1,
@@ -109,7 +109,7 @@ func TestListScopedBySession(t *testing.T) {
 	if list[0].TokenID != scoped1.TokenID {
 		t.Fatalf("unexpected token_id in scoped list")
 	}
-	if list[0].Mode != "scoped" {
+	if list[0].Mode != model.ApprovalModeScopedGrantOnly {
 		t.Fatalf("expected scoped token, got %s", list[0].Mode)
 	}
 }
