@@ -264,12 +264,13 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{
 			"decision":    decision,
 			"risk":        result.Risk,
+			"reason":      result.Reason,
 			"rule_hits":   result.RuleHits,
 			"action_hash": actionHash,
 			"result":      execResult,
 		})
 	case "ASK":
-		approval := s.approvals.Create(action, actionHash, result.Risk, result.RuleHits)
+		approval := s.approvals.Create(action, actionHash, result.Risk, result.Reason, result.RuleHits)
 		s.emit("approval_requested", map[string]any{
 			"approval_id": approval.ID,
 			"action_hash": actionHash,
@@ -277,6 +278,7 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{
 			"decision":    decision,
 			"risk":        result.Risk,
+			"reason":      result.Reason,
 			"rule_hits":   result.RuleHits,
 			"action_hash": actionHash,
 			"approval_id": approval.ID,
@@ -285,6 +287,7 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{
 			"decision":    decision,
 			"risk":        result.Risk,
+			"reason":      result.Reason,
 			"rule_hits":   result.RuleHits,
 			"action_hash": actionHash,
 		})
@@ -313,12 +316,20 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	id := strings.TrimPrefix(r.URL.Path, "/v1/approvals/")
+	if id == "" {
+		http.Error(w, "invalid approval path", http.StatusBadRequest)
+		return
+	}
 	parts := strings.Split(id, "/")
+	approvalID := parts[0]
+	if len(parts) == 1 && r.Method == http.MethodGet {
+		s.handleApprovalGet(w, r, approvalID)
+		return
+	}
 	if len(parts) < 2 {
 		http.Error(w, "invalid approval path", http.StatusBadRequest)
 		return
 	}
-	approvalID := parts[0]
 	action := parts[1]
 	switch action {
 	case "approve":
@@ -328,6 +339,29 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) 
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (s *Server) handleApprovalGet(w http.ResponseWriter, r *http.Request, approvalID string) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	approval, ok := s.approvals.Get(approvalID)
+	if !ok {
+		http.Error(w, "approval not found", http.StatusNotFound)
+		return
+	}
+	resp := map[string]any{
+		"id":        approval.ID,
+		"status":    approval.Status,
+		"risk":      approval.Risk,
+		"reason":    approval.Reason,
+		"rule_hits": approval.RuleHits,
+	}
+	if approval.Status == model.ApprovalApproved && approval.TokenID != "" {
+		resp["token_id"] = approval.TokenID
+	}
+	writeJSON(w, resp)
 }
 
 func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request, approvalID string) {
@@ -466,6 +500,14 @@ func (s *Server) handleTokenValidate(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleTokensActive(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	sessionID := strings.TrimSpace(r.URL.Query().Get("session_id"))
+	if sessionID != "" {
+		all := s.tokens.ListActive()
+		s.metrics.ActiveTokens.Set(float64(len(all)))
+		list := s.tokens.ListScopedBySession(sessionID)
+		writeJSON(w, map[string]any{"tokens": list})
 		return
 	}
 	list := s.tokens.ListActive()

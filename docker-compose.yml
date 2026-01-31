@@ -35,6 +35,21 @@ services:
       - gk_agent_net
       - gk_public
 
+  mcp-server:
+    build:
+      context: .
+      dockerfile: mcp-server/Dockerfile
+    environment:
+      GK_API_BASE: "http://gatekeeper-api:8080"
+      MCP_PORT: "8081"
+    ports:
+      - "8081:8081"
+    depends_on:
+      - gatekeeper-api
+    networks:
+      - gk_agent_net
+      - gk_public
+
   sandbox-runner:
     build:
       context: .

@@ -18,7 +18,7 @@ func NewStore() *Store {
 	return &Store{approvals: make(map[string]model.Approval)}
 }
 
-func (s *Store) Create(action model.Action, actionHash string, risk string, ruleHits []string) model.Approval {
+func (s *Store) Create(action model.Action, actionHash string, risk string, reason string, ruleHits []string) model.Approval {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id := randomID()
@@ -27,6 +27,7 @@ func (s *Store) Create(action model.Action, actionHash string, risk string, rule
 		Action:     action,
 		ActionHash: actionHash,
 		Risk:       risk,
+		Reason:     reason,
 		RuleHits:   ruleHits,
 		Status:     model.ApprovalPending,
 		AskedAt:    time.Now().UTC(),

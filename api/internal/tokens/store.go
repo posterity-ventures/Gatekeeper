@@ -62,6 +62,24 @@ func (s *Store) ValidateAndConsume(tokenID string, action model.Action) (bool, *
 func (s *Store) ListActive() []model.Token {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.listActiveLocked(func(model.Token) bool { return true })
+}
+
+func (s *Store) ListScopedBySession(sessionID string) []model.Token {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.listActiveLocked(func(token model.Token) bool {
+		if token.Mode != "scoped" {
+			return false
+		}
+		if sessionID != "" && token.SessionID != sessionID {
+			return false
+		}
+		return true
+	})
+}
+
+func (s *Store) listActiveLocked(filter func(model.Token) bool) []model.Token {
 	now := time.Now().UTC()
 	list := make([]model.Token, 0, len(s.tokens))
 	for id, token := range s.tokens {
@@ -74,7 +92,9 @@ func (s *Store) ListActive() []model.Token {
 			ttl = 0
 		}
 		token.TTLSeconds = ttl
-		list = append(list, token)
+		if filter(token) {
+			list = append(list, token)
+		}
 	}
 	return list
 }

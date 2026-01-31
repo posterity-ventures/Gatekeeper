@@ -157,3 +157,116 @@ func TestHandleSubmitRateLimited(t *testing.T) {
 		t.Fatalf("expected reason %q, got %q", reasonRateLimited, out["reason"])
 	}
 }
+
+func TestHandleTokensActiveSessionFilter(t *testing.T) {
+	cfg := Config{
+		MaxRequestBytes: 256 * 1024,
+		MaxFsWriteBytes: 64 * 1024,
+		RateLimitRPS:    100,
+		RateLimitBurst:  100,
+	}
+	s := newTestServer(t, cfg)
+	scoped := s.tokens.Issue(model.Token{
+		SessionID:     "s1",
+		Mode:          "scoped",
+		TTLSeconds:    60,
+		UsesRemaining: 1,
+		Scope: &model.Scope{
+			Tool:  "fs.write",
+			Paths: []string{"/workspace/**"},
+		},
+	})
+	_ = s.tokens.Issue(model.Token{
+		SessionID:     "s1",
+		Mode:          "one_shot",
+		ActionHash:    "sha256:abc",
+		TTLSeconds:    60,
+		UsesRemaining: 1,
+	})
+	_ = s.tokens.Issue(model.Token{
+		SessionID:     "s2",
+		Mode:          "scoped",
+		TTLSeconds:    60,
+		UsesRemaining: 1,
+		Scope: &model.Scope{
+			Tool:  "fs.delete",
+			Paths: []string{"/workspace/**"},
+		},
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/tokens/active?session_id=s1", nil)
+	rr := httptest.NewRecorder()
+	s.handleTokensActive(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+	var resp struct {
+		Tokens []model.Token `json:"tokens"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if len(resp.Tokens) != 1 {
+		t.Fatalf("expected 1 token, got %d", len(resp.Tokens))
+	}
+	if resp.Tokens[0].TokenID != scoped.TokenID {
+		t.Fatalf("unexpected token_id in response")
+	}
+	if resp.Tokens[0].Mode != "scoped" {
+		t.Fatalf("expected scoped token, got %s", resp.Tokens[0].Mode)
+	}
+}
+
+func TestHandleApprovalGet(t *testing.T) {
+	cfg := Config{
+		MaxRequestBytes: 256 * 1024,
+		MaxFsWriteBytes: 64 * 1024,
+		RateLimitRPS:    100,
+		RateLimitBurst:  100,
+	}
+	s := newTestServer(t, cfg)
+	action := model.Action{
+		Tool:      "fs.write",
+		Path:      "/workspace/hello.txt",
+		SessionID: "s1",
+		AgentID:   "a1",
+	}
+	approval := s.approvals.Create(action, "sha256:abc", "DISRUPTIVE", "fs_write_requires_approval", []string{"fs_write_requires_approval"})
+	s.approvals.Approve(approval.ID, "scoped", "tok_123")
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/approvals/"+approval.ID, nil)
+	rr := httptest.NewRecorder()
+	s.handleApprovalDecision(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+	var resp struct {
+		ID       string   `json:"id"`
+		Status   string   `json:"status"`
+		TokenID  string   `json:"token_id"`
+		Risk     string   `json:"risk"`
+		Reason   string   `json:"reason"`
+		RuleHits []string `json:"rule_hits"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if resp.ID != approval.ID {
+		t.Fatalf("expected id %s, got %s", approval.ID, resp.ID)
+	}
+	if resp.Status != string(model.ApprovalApproved) {
+		t.Fatalf("expected status approved, got %s", resp.Status)
+	}
+	if resp.TokenID != "tok_123" {
+		t.Fatalf("expected token_id, got %s", resp.TokenID)
+	}
+	if resp.Risk != "DISRUPTIVE" {
+		t.Fatalf("unexpected risk: %s", resp.Risk)
+	}
+	if resp.Reason != "fs_write_requires_approval" {
+		t.Fatalf("unexpected reason: %s", resp.Reason)
+	}
+	if len(resp.RuleHits) != 1 || resp.RuleHits[0] != "fs_write_requires_approval" {
+		t.Fatalf("unexpected rule_hits")
+	}
+}
