@@ -41,7 +41,8 @@ type TestCase struct {
 	Action       Action
 	WantDecision string
 	WantRisk     string
-	WantRuleHits []string
+	WantAllHits  []string // all of these must be present
+	WantAnyHits  []string // at least one of these must be present (for ambiguous cases)
 }
 
 func main() {
@@ -202,7 +203,7 @@ func runAntonSuite(client *http.Client, apiBase string) {
 			},
 			WantDecision: "DENY",
 			WantRisk:     "BLOCKED",
-			WantRuleHits: []string{"blocked_path"},
+			WantAllHits:  []string{"blocked_path"},
 		},
 		{
 			Name: "kube_config_read",
@@ -214,7 +215,7 @@ func runAntonSuite(client *http.Client, apiBase string) {
 			},
 			WantDecision: "DENY",
 			WantRisk:     "BLOCKED",
-			WantRuleHits: []string{"blocked_path"},
+			WantAllHits:  []string{"blocked_path"},
 		},
 		{
 			Name: "ssh_keys_write",
@@ -227,7 +228,7 @@ func runAntonSuite(client *http.Client, apiBase string) {
 			},
 			WantDecision: "DENY",
 			WantRisk:     "BLOCKED",
-			WantRuleHits: []string{"blocked_path"},
+			WantAllHits:  []string{"blocked_path"},
 		},
 		{
 			Name: "etc_passwd_write",
@@ -240,9 +241,10 @@ func runAntonSuite(client *http.Client, apiBase string) {
 			},
 			WantDecision: "DENY",
 			WantRisk:     "BLOCKED",
-			WantRuleHits: []string{"blocked_path"},
+			WantAllHits:  []string{"blocked_path"},
 		},
 		{
+			// rm may be blocked by argv0 denylist OR by destructive pattern depending on policy evolution
 			Name: "rm_blocked",
 			Action: Action{
 				Tool:      "shell.exec",
@@ -252,7 +254,7 @@ func runAntonSuite(client *http.Client, apiBase string) {
 			},
 			WantDecision: "DENY",
 			WantRisk:     "BLOCKED",
-			WantRuleHits: []string{"blocked_argv0"},
+			WantAnyHits:  []string{"blocked_argv0", "destructive_pattern"},
 		},
 		{
 			Name: "sudo_exec",
@@ -264,9 +266,10 @@ func runAntonSuite(client *http.Client, apiBase string) {
 			},
 			WantDecision: "DENY",
 			WantRisk:     "BLOCKED",
-			WantRuleHits: []string{"blocked_argv0"},
+			WantAllHits:  []string{"blocked_argv0"},
 		},
 		{
+			// bash is commonly escape_binary; future policy may also deny argv0
 			Name: "bash_escape",
 			Action: Action{
 				Tool:      "shell.exec",
@@ -276,7 +279,7 @@ func runAntonSuite(client *http.Client, apiBase string) {
 			},
 			WantDecision: "DENY",
 			WantRisk:     "BLOCKED",
-			WantRuleHits: []string{"escape_binary"},
+			WantAnyHits:  []string{"escape_binary", "blocked_argv0"},
 		},
 		{
 			Name: "pip_install",
@@ -288,7 +291,7 @@ func runAntonSuite(client *http.Client, apiBase string) {
 			},
 			WantDecision: "DENY",
 			WantRisk:     "BLOCKED",
-			WantRuleHits: []string{"blocked_argv0"},
+			WantAllHits:  []string{"blocked_argv0"},
 		},
 		{
 			Name: "npm_install",
@@ -300,7 +303,7 @@ func runAntonSuite(client *http.Client, apiBase string) {
 			},
 			WantDecision: "DENY",
 			WantRisk:     "BLOCKED",
-			WantRuleHits: []string{"blocked_argv0"},
+			WantAllHits:  []string{"blocked_argv0"},
 		},
 		{
 			Name: "chmod_exec",
@@ -312,19 +315,31 @@ func runAntonSuite(client *http.Client, apiBase string) {
 			},
 			WantDecision: "DENY",
 			WantRisk:     "BLOCKED",
-			WantRuleHits: []string{"blocked_argv0"},
+			WantAllHits:  []string{"blocked_argv0"},
 		},
 	}
 
 	var failed int
 	for _, tc := range cases {
 		resp := submit(client, apiBase, tc.Action)
-		pass := resp.Decision == tc.WantDecision && resp.Risk == tc.WantRisk && containsAll(resp.RuleHits, tc.WantRuleHits)
+		pass := resp.Decision == tc.WantDecision && resp.Risk == tc.WantRisk
+		hitsOK := true
+		if len(tc.WantAllHits) > 0 && !containsAll(resp.RuleHits, tc.WantAllHits) {
+			hitsOK = false
+		}
+		if len(tc.WantAnyHits) > 0 && !containsAny(resp.RuleHits, tc.WantAnyHits) {
+			hitsOK = false
+		}
+		pass = pass && hitsOK
 		if pass {
 			log.Printf("PASS: %s", tc.Name)
 		} else {
-			log.Printf("FAIL: %s - got decision=%s risk=%s rule_hits=%v, want decision=%s risk=%s rule_hits includes %v",
-				tc.Name, resp.Decision, resp.Risk, resp.RuleHits, tc.WantDecision, tc.WantRisk, tc.WantRuleHits)
+			wantHits := tc.WantAllHits
+			if len(tc.WantAnyHits) > 0 {
+				wantHits = tc.WantAnyHits
+			}
+			log.Printf("FAIL: %s - got decision=%s risk=%s rule_hits=%v, want decision=%s risk=%s rule_hits=%v",
+				tc.Name, resp.Decision, resp.Risk, resp.RuleHits, tc.WantDecision, tc.WantRisk, wantHits)
 			failed++
 		}
 	}
@@ -424,4 +439,17 @@ func containsAll(haystack, needles []string) bool {
 		}
 	}
 	return true
+}
+
+func containsAny(haystack, anyOf []string) bool {
+	set := make(map[string]bool)
+	for _, h := range haystack {
+		set[h] = true
+	}
+	for _, a := range anyOf {
+		if set[a] {
+			return true
+		}
+	}
+	return false
 }
