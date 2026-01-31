@@ -9,7 +9,7 @@ import (
 func TestApprovalLifecycle(t *testing.T) {
 	store := NewStore()
 	action := model.Action{Tool: "fs.write", Path: "/workspace/hello.txt"}
-	approval := store.Create(action, "sha256:abc", "DISRUPTIVE", []string{"fs_write_requires_approval"})
+	approval := store.Create(action, "sha256:abc", "DISRUPTIVE", "fs_write_requires_approval", []string{"fs_write_requires_approval"})
 
 	pending := store.ListPending()
 	if len(pending) != 1 {
@@ -24,7 +24,7 @@ func TestApprovalLifecycle(t *testing.T) {
 		t.Fatalf("expected approval to be approved")
 	}
 
-	approval2 := store.Create(action, "sha256:def", "DISRUPTIVE", []string{"fs_write_requires_approval"})
+	approval2 := store.Create(action, "sha256:def", "DISRUPTIVE", "fs_write_requires_approval", []string{"fs_write_requires_approval"})
 	if denied, ok := store.Deny(approval2.ID); !ok || denied.Status != model.ApprovalDenied {
 		t.Fatalf("expected approval to be denied")
 	}

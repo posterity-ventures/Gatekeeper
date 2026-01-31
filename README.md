@@ -62,6 +62,11 @@ or `BLOCKED`. If an action should be approvable, the policy must return `ASK`.
 - `GET /metrics` (Prometheus)
 - `GET /healthz`
 
+## MCP Proxy
+
+Gatekeeper includes an MCP HTTP JSON-RPC proxy on `http://localhost:8081/mcp`.
+See `docs/MCP_PROXY.md` for usage and security notes.
+
 ## Runner Authentication
 
 The API and runner share a token via `GK_RUNNER_SHARED_SECRET`. The API sends

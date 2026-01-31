@@ -51,6 +51,7 @@ type Approval struct {
 	Action     Action         `json:"action"`
 	ActionHash string         `json:"action_hash"`
 	Risk       string         `json:"risk"`
+	Reason     string         `json:"reason,omitempty"`
 	RuleHits   []string       `json:"rule_hits"`
 	Status     ApprovalStatus `json:"status"`
 	AskedAt    time.Time      `json:"asked_at"`

@@ -71,3 +71,45 @@ func TestScopedTokenPaths(t *testing.T) {
 		t.Fatalf("expected non-workspace path to fail scope")
 	}
 }
+
+func TestListScopedBySession(t *testing.T) {
+	store := NewStore()
+	scoped1 := store.Issue(model.Token{
+		SessionID:     "s1",
+		Mode:          "scoped",
+		TTLSeconds:    60,
+		UsesRemaining: 1,
+		Scope: &model.Scope{
+			Tool:  "fs.write",
+			Paths: []string{"/workspace/**"},
+		},
+	})
+	_ = store.Issue(model.Token{
+		SessionID:     "s2",
+		Mode:          "scoped",
+		TTLSeconds:    60,
+		UsesRemaining: 1,
+		Scope: &model.Scope{
+			Tool:  "fs.write",
+			Paths: []string{"/workspace/**"},
+		},
+	})
+	_ = store.Issue(model.Token{
+		SessionID:     "s1",
+		Mode:          "one_shot",
+		ActionHash:    "sha256:abc",
+		TTLSeconds:    60,
+		UsesRemaining: 1,
+	})
+
+	list := store.ListScopedBySession("s1")
+	if len(list) != 1 {
+		t.Fatalf("expected 1 scoped token for s1, got %d", len(list))
+	}
+	if list[0].TokenID != scoped1.TokenID {
+		t.Fatalf("unexpected token_id in scoped list")
+	}
+	if list[0].Mode != "scoped" {
+		t.Fatalf("expected scoped token, got %s", list[0].Mode)
+	}
+}

@@ -1,8 +1,8 @@
 # Gatekeeper MCP Proxy (PR5)
 
-This document describes the PR5 MCP proxy: a small HTTP JSON-RPC service (`mcp-server`) that exposes a minimal tool surface to agents and forwards tool calls to Gatekeeper.
+This document describes the PR5 MCP proxy: a small HTTP JSON-RPC service (`mcp-server`) that exposes a minimal tool surface to agents and forwards tool calls to Gatekeeper. The proxy is a protocol adapter and does not execute anything itself.
 
-The important mental model is simple: the MCP proxy does not execute anything. It is a protocol adapter. Gatekeeper remains the source of truth for policy decisions and enforcement, and the sandbox runner remains the enforcement backstop for execution.
+Gatekeeper remains the source of truth for policy decisions and enforcement. The sandbox runner remains the execution backstop.
 
 PR5 intentionally keeps scope tight. It supports HTTP JSON-RPC only (no stdio transport), has no MCP-level authentication, uses polling for approvals (no SSE client), and does not implement `net.fetch`.
 
@@ -34,16 +34,52 @@ It implements three methods:
 
 This is enough to support an end-to-end workflow where an agent can discover safe tools, attempt a disruptive action, receive an approval request, and then retry with a token once a human has approved.
 
+## MCP methods
+
+### `tools/list`
+
+Lists tools available for a `session_id` after shaping.
+
+Shaping rules:
+- Always listed: `fs.read`, `shell.exec` (argv0=["ls"])
+- Conditionally listed: `fs.write`, `fs.delete` only if scoped tokens exist for the session
+- Never listed in PR5: `net.fetch`
+- `token_id` is never returned in tool definitions
+
+### `tools/call`
+
+Maps tool call requests to Gatekeeper `/v1/actions/submit`. Token handling:
+- If `token` is provided, it is passed to Gatekeeper (`X-GK-Token`).
+- If no token and decision is `ASK`, returns `approval_required`.
+- `DENY`/`BLOCKED` map to a JSON-RPC error code `-32001`.
+
+### `approvals/wait`
+
+Polls Gatekeeper approval status via `GET /v1/approvals/{id}` until:
+- approved → returns `{status:"approved", token_id:"tok_..."}`
+- denied → returns `{status:"denied"}`
+- timeout → returns `{status:"timeout"}`
+
+Polling uses exponential backoff (max ~2s). No SSE client is used in PR5.
+
 ## Gatekeeper API endpoints used by the MCP proxy (PR5)
 
-The MCP proxy uses:
 - `POST /v1/actions/submit` to submit actions.
 - `GET /v1/tokens/active?session_id=...` to shape the tool surface (scoped tokens only).
 - `GET /v1/approvals/{id}` to implement approval polling.
 
-## Running it
+## Running
 
-Start the stack with docker compose. The UI is on port 3000, the Gatekeeper API on 8080, and the MCP proxy on 8081.
+Start the stack:
+
+```
+docker compose up --build
+```
+
+Endpoints:
+- UI: `http://localhost:3000`
+- Gatekeeper API: `http://localhost:8080`
+- MCP proxy: `http://localhost:8081/mcp`
 
 For a guided demo, run `scripts/demo_mcp.sh`. The demo lists tools, attempts a disruptive write (which triggers approval), prompts you to approve in the UI, waits for approval, retries the write with the token, and finally tries a blocked shell escape to show consistent denial.
 
@@ -58,6 +94,11 @@ Gatekeeper makes the decision (ALLOW / ASK / DENY/BLOCKED) and logs/audits it. T
 Runner exec endpoints require `X-Gatekeeper-Runner-Token`. In non-dev mode, default or missing secrets refuse startup (see `docs/SECURITY_POSTURE.md`).
 
 PR5 does not implement MCP-level authentication; it assumes a trusted deployment boundary (self-hosted dev or internal network). Adding MCP auth is a future PR.
+
+## Scripts
+
+- `scripts/demo_mcp.sh`: interactive demo with manual approval
+- `scripts/test_mcp_integration.sh`: CI-safe integration smoke test
 
 ## Appendix
 
