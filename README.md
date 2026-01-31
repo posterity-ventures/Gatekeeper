@@ -86,6 +86,16 @@ go test ./...
 The `reference-agent` container runs deterministic integration cases when
 `docker compose up --build` is executed.
 
+## Security Regressions
+
+The Anton Incident Suite validates blocked paths, shell escapes, and destructive patterns:
+
+```
+sh scripts/anton_suite.sh
+```
+
+See `docs/ANTON_INCIDENT_SUITE.md` for details.
+
 ## Observability
 
 The `obs` profile starts Prometheus and Grafana:

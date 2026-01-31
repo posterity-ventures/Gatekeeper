@@ -1,4 +1,4 @@
-.PHONY: dev build test lint
+.PHONY: dev build test lint anton-suite security-regressions
 
 dev:
 	docker compose up --build
@@ -10,3 +10,9 @@ build:
 
 test:
 	go test ./...
+
+anton-suite:
+	GK_TEST_SUITE=anton docker compose run --rm reference-agent
+
+security-regressions: test anton-suite
+	@echo "All security regression tests passed"

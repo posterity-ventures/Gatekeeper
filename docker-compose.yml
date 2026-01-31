@@ -73,6 +73,7 @@ services:
       dockerfile: reference-agent/Dockerfile
     environment:
       GK_API_BASE: "http://gatekeeper-api:8080"
+      GK_TEST_SUITE: "${GK_TEST_SUITE:-default}"
     depends_on:
       - gatekeeper-api
     networks:
