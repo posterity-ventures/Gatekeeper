@@ -40,6 +40,10 @@ if [[ -z "$APPROVAL_ID" || "$APPROVAL_ID" == "null" ]]; then
 fi
 
 echo "==> Approve in UI at http://localhost:3000 (approval_id: $APPROVAL_ID)"
+echo "   IMPORTANT: select a SCOPED approval with:"
+echo "   - scope.tool = fs.write"
+echo "   - scope.paths = /workspace/**"
+echo "   - uses >= 2 (approval executes once immediately)"
 echo "Press Enter after approving..."
 read -r
 
@@ -55,6 +59,15 @@ fi
 TOKEN_ID=$(echo "$WAIT" | jq -r '.result.token_id')
 if [[ -z "$TOKEN_ID" || "$TOKEN_ID" == "null" ]]; then
   fail "missing token_id"
+fi
+
+echo "==> tools/list (after approval)"
+LIST2=$(curl -sS -X POST http://localhost:8081/mcp \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{"session_id":"demo","agent_id":"demo-agent"}}')
+
+if ! echo "$LIST2" | jq -e '.result.tools[] | select(.name=="fs.write")' >/dev/null; then
+  fail "fs.write not listed; approve with a scoped token (uses >= 2) and rerun"
 fi
 
 echo "==> tools/call fs.write with token"

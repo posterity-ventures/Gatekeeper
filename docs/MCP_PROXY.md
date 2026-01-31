@@ -85,6 +85,8 @@ For a guided demo, run `scripts/demo_mcp.sh`. The demo lists tools, attempts a d
 
 For CI-style verification, run `scripts/test_mcp_integration.sh`. This must not require interactive UI steps; it should verify baseline `tools/list` and a deterministic denied/blocked call path. Existing hardening checks should continue to pass (`scripts/redteam_runner.sh`).
 
+Note: approving in the UI executes the action immediately and consumes one token use. For the demo to succeed, approve with a **scoped** token and set `uses >= 2` so a token remains available for the subsequent MCP retry.
+
 ## Security notes
 
 This system does not rely on “agent safety by prompt.” Enforcement happens in Gatekeeper and the runner.
