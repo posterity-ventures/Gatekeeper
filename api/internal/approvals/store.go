@@ -55,15 +55,15 @@ func (s *Store) Get(id string) (model.Approval, bool) {
 	return approval, ok
 }
 
-func (s *Store) Approve(id string, mode string, tokenID string) (model.Approval, bool) {
-	return s.decide(id, "approved", mode, tokenID)
+func (s *Store) Approve(id string, mode string, tokenID string, executedOnApproval bool, tokenConsumed bool) (model.Approval, bool) {
+	return s.decide(id, "approved", mode, tokenID, executedOnApproval, tokenConsumed)
 }
 
 func (s *Store) Deny(id string) (model.Approval, bool) {
-	return s.decide(id, "denied", "", "")
+	return s.decide(id, "denied", "", "", false, false)
 }
 
-func (s *Store) decide(id string, decision string, mode string, tokenID string) (model.Approval, bool) {
+func (s *Store) decide(id string, decision string, mode string, tokenID string, executedOnApproval bool, tokenConsumed bool) (model.Approval, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	approval, ok := s.approvals[id]
@@ -78,6 +78,9 @@ func (s *Store) decide(id string, decision string, mode string, tokenID string) 
 	}
 	approval.Decision = decision
 	approval.DecidedAt = &now
+	approval.ApprovalMode = mode
+	approval.ExecutedOnApproval = executedOnApproval
+	approval.TokenConsumed = tokenConsumed
 	approval.Mode = mode
 	approval.TokenID = tokenID
 	s.approvals[id] = approval

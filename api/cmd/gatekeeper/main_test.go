@@ -168,7 +168,7 @@ func TestHandleTokensActiveSessionFilter(t *testing.T) {
 	s := newTestServer(t, cfg)
 	scoped := s.tokens.Issue(model.Token{
 		SessionID:     "s1",
-		Mode:          "scoped",
+		Mode:          model.ApprovalModeScopedGrantOnly,
 		TTLSeconds:    60,
 		UsesRemaining: 1,
 		Scope: &model.Scope{
@@ -178,14 +178,14 @@ func TestHandleTokensActiveSessionFilter(t *testing.T) {
 	})
 	_ = s.tokens.Issue(model.Token{
 		SessionID:     "s1",
-		Mode:          "one_shot",
+		Mode:          model.ApprovalModeOneShotRunNow,
 		ActionHash:    "sha256:abc",
 		TTLSeconds:    60,
 		UsesRemaining: 1,
 	})
 	_ = s.tokens.Issue(model.Token{
 		SessionID:     "s2",
-		Mode:          "scoped",
+		Mode:          model.ApprovalModeScopedGrantOnly,
 		TTLSeconds:    60,
 		UsesRemaining: 1,
 		Scope: &model.Scope{
@@ -212,7 +212,7 @@ func TestHandleTokensActiveSessionFilter(t *testing.T) {
 	if resp.Tokens[0].TokenID != scoped.TokenID {
 		t.Fatalf("unexpected token_id in response")
 	}
-	if resp.Tokens[0].Mode != "scoped" {
+	if resp.Tokens[0].Mode != model.ApprovalModeScopedGrantOnly {
 		t.Fatalf("expected scoped token, got %s", resp.Tokens[0].Mode)
 	}
 }
@@ -232,7 +232,7 @@ func TestHandleApprovalGet(t *testing.T) {
 		AgentID:   "a1",
 	}
 	approval := s.approvals.Create(action, "sha256:abc", "DISRUPTIVE", "fs_write_requires_approval", []string{"fs_write_requires_approval"})
-	s.approvals.Approve(approval.ID, "scoped", "tok_123")
+	s.approvals.Approve(approval.ID, model.ApprovalModeScopedGrantOnly, "tok_123", false, false)
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/approvals/"+approval.ID, nil)
 	rr := httptest.NewRecorder()
@@ -247,6 +247,9 @@ func TestHandleApprovalGet(t *testing.T) {
 		Risk     string   `json:"risk"`
 		Reason   string   `json:"reason"`
 		RuleHits []string `json:"rule_hits"`
+		Mode     string   `json:"approval_mode"`
+		Executed bool     `json:"executed_on_approval"`
+		Consumed bool     `json:"token_consumed"`
 	}
 	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("failed to decode response: %v", err)
@@ -260,6 +263,12 @@ func TestHandleApprovalGet(t *testing.T) {
 	if resp.TokenID != "tok_123" {
 		t.Fatalf("expected token_id, got %s", resp.TokenID)
 	}
+	if resp.Mode != model.ApprovalModeScopedGrantOnly {
+		t.Fatalf("expected approval_mode, got %s", resp.Mode)
+	}
+	if resp.Executed || resp.Consumed {
+		t.Fatalf("expected executed_on_approval=false and token_consumed=false")
+	}
 	if resp.Risk != "DISRUPTIVE" {
 		t.Fatalf("unexpected risk: %s", resp.Risk)
 	}
@@ -269,4 +278,244 @@ func TestHandleApprovalGet(t *testing.T) {
 	if len(resp.RuleHits) != 1 || resp.RuleHits[0] != "fs_write_requires_approval" {
 		t.Fatalf("unexpected rule_hits")
 	}
+}
+
+func TestHandleApproveOneShotRunNow(t *testing.T) {
+	cfg := Config{
+		MaxRequestBytes: 256 * 1024,
+		MaxFsWriteBytes: 64 * 1024,
+		RateLimitRPS:    100,
+		RateLimitBurst:  100,
+	}
+	s := newTestServer(t, cfg)
+	runnerSrv := newRunnerStub(t)
+	s.runner = runner.NewClient(runnerSrv.URL, cfg.RunnerSecret)
+
+	action := model.Action{
+		Tool:      "fs.write",
+		Path:      "/workspace/hello.txt",
+		DataB64:   base64.StdEncoding.EncodeToString([]byte("hello")),
+		SessionID: "s1",
+		AgentID:   "a1",
+	}
+	hash, _ := model.ActionHash(action)
+	approval := s.approvals.Create(action, hash, "DISRUPTIVE", "fs_write_requires_approval", []string{"fs_write_requires_approval"})
+
+	payload := map[string]any{
+		"mode":        model.ApprovalModeOneShotRunNow,
+		"ttl_seconds": 300,
+		"uses":        1,
+	}
+	body, _ := json.Marshal(payload)
+	req := httptest.NewRequest(http.MethodPost, "/v1/approvals/"+approval.ID+"/approve", bytes.NewBuffer(body))
+	rr := httptest.NewRecorder()
+	s.handleApprove(rr, req, approval.ID)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+	var resp struct {
+		ApprovalMode       string         `json:"approval_mode"`
+		ExecutedOnApproval bool           `json:"executed_on_approval"`
+		TokenConsumed      bool           `json:"token_consumed"`
+		TokenID            string         `json:"token_id"`
+		Token              model.Token    `json:"token"`
+		Result             map[string]any `json:"result"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if resp.ApprovalMode != model.ApprovalModeOneShotRunNow {
+		t.Fatalf("expected approval_mode %s, got %s", model.ApprovalModeOneShotRunNow, resp.ApprovalMode)
+	}
+	if !resp.ExecutedOnApproval || !resp.TokenConsumed {
+		t.Fatalf("expected executed_on_approval and token_consumed to be true")
+	}
+	if resp.TokenID == "" {
+		t.Fatalf("expected token_id to be set")
+	}
+	if resp.Result == nil {
+		t.Fatalf("expected result for one_shot_run_now")
+	}
+	if resp.Token.UsesRemaining != 0 {
+		t.Fatalf("expected token uses_remaining=0, got %d", resp.Token.UsesRemaining)
+	}
+	if len(s.tokens.ListActive()) != 0 {
+		t.Fatalf("expected no active tokens after one-shot consumption")
+	}
+}
+
+func TestScopedApprovalDoesNotConsumeToken(t *testing.T) {
+	cfg := Config{
+		MaxRequestBytes: 256 * 1024,
+		MaxFsWriteBytes: 64 * 1024,
+		RateLimitRPS:    100,
+		RateLimitBurst:  100,
+	}
+	s := newTestServer(t, cfg)
+	s.engine = &policy.Engine{Config: policy.PolicyConfig{}}
+	s.engine.Config.Allow.FsWrite.Paths = []string{"/workspace/**"}
+	runnerSrv := newRunnerStub(t)
+	s.runner = runner.NewClient(runnerSrv.URL, cfg.RunnerSecret)
+
+	action := model.Action{
+		Tool:      "fs.write",
+		Path:      "/workspace/hello.txt",
+		DataB64:   base64.StdEncoding.EncodeToString([]byte("hello")),
+		SessionID: "s1",
+		AgentID:   "a1",
+	}
+	actionBody, _ := json.Marshal(action)
+	req := httptest.NewRequest(http.MethodPost, "/v1/actions/submit", bytes.NewBuffer(actionBody))
+	rr := httptest.NewRecorder()
+	s.handleSubmit(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+	var submitResp struct {
+		Decision   string `json:"decision"`
+		ApprovalID string `json:"approval_id"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &submitResp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if submitResp.Decision != "ASK" || submitResp.ApprovalID == "" {
+		t.Fatalf("expected approval request, got decision=%s id=%s", submitResp.Decision, submitResp.ApprovalID)
+	}
+
+	approvePayload := map[string]any{
+		"mode":        model.ApprovalModeScopedGrantOnly,
+		"ttl_seconds": 300,
+		"uses":        1,
+		"scope": map[string]any{
+			"tool":  "fs.write",
+			"paths": []string{"/workspace/**"},
+		},
+	}
+	approveBody, _ := json.Marshal(approvePayload)
+	approveReq := httptest.NewRequest(http.MethodPost, "/v1/approvals/"+submitResp.ApprovalID+"/approve", bytes.NewBuffer(approveBody))
+	approveRec := httptest.NewRecorder()
+	s.handleApprove(approveRec, approveReq, submitResp.ApprovalID)
+	if approveRec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", approveRec.Code)
+	}
+	var approveResp struct {
+		ApprovalMode       string      `json:"approval_mode"`
+		ExecutedOnApproval bool        `json:"executed_on_approval"`
+		TokenConsumed      bool        `json:"token_consumed"`
+		TokenID            string      `json:"token_id"`
+		Token              model.Token `json:"token"`
+	}
+	if err := json.Unmarshal(approveRec.Body.Bytes(), &approveResp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if approveResp.ApprovalMode != model.ApprovalModeScopedGrantOnly {
+		t.Fatalf("expected approval_mode %s, got %s", model.ApprovalModeScopedGrantOnly, approveResp.ApprovalMode)
+	}
+	if approveResp.ExecutedOnApproval || approveResp.TokenConsumed {
+		t.Fatalf("expected executed_on_approval=false and token_consumed=false")
+	}
+	if approveResp.TokenID == "" {
+		t.Fatalf("expected token_id to be set")
+	}
+	if approveResp.Token.UsesRemaining != 1 {
+		t.Fatalf("expected token uses_remaining=1, got %d", approveResp.Token.UsesRemaining)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/v1/actions/submit", bytes.NewBuffer(actionBody))
+	req.Header.Set("X-GK-Token", approveResp.TokenID)
+	rr = httptest.NewRecorder()
+	s.handleSubmit(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+	var submitWithTokenResp struct {
+		Decision string `json:"decision"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &submitWithTokenResp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if submitWithTokenResp.Decision != "ALLOW" {
+		t.Fatalf("expected decision ALLOW, got %s", submitWithTokenResp.Decision)
+	}
+	if len(s.tokens.ListActive()) != 0 {
+		t.Fatalf("expected token to be consumed after submit")
+	}
+}
+
+func TestApprovalModeBackwardsCompat(t *testing.T) {
+	cfg := Config{
+		MaxRequestBytes: 256 * 1024,
+		MaxFsWriteBytes: 64 * 1024,
+		RateLimitRPS:    100,
+		RateLimitBurst:  100,
+	}
+	s := newTestServer(t, cfg)
+	runnerSrv := newRunnerStub(t)
+	s.runner = runner.NewClient(runnerSrv.URL, cfg.RunnerSecret)
+
+	action := model.Action{
+		Tool:      "fs.write",
+		Path:      "/workspace/hello.txt",
+		DataB64:   base64.StdEncoding.EncodeToString([]byte("hello")),
+		SessionID: "s1",
+		AgentID:   "a1",
+	}
+	hash, _ := model.ActionHash(action)
+	approval := s.approvals.Create(action, hash, "DISRUPTIVE", "fs_write_requires_approval", []string{"fs_write_requires_approval"})
+	body, _ := json.Marshal(map[string]any{
+		"mode":        "one_shot",
+		"ttl_seconds": 300,
+		"uses":        1,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/v1/approvals/"+approval.ID+"/approve", bytes.NewBuffer(body))
+	rr := httptest.NewRecorder()
+	s.handleApprove(rr, req, approval.ID)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+	var resp struct {
+		ApprovalMode string `json:"approval_mode"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if resp.ApprovalMode != model.ApprovalModeOneShotRunNow {
+		t.Fatalf("expected approval_mode %s, got %s", model.ApprovalModeOneShotRunNow, resp.ApprovalMode)
+	}
+
+	approval2 := s.approvals.Create(action, hash, "DISRUPTIVE", "fs_write_requires_approval", []string{"fs_write_requires_approval"})
+	body, _ = json.Marshal(map[string]any{
+		"mode":        "scoped",
+		"ttl_seconds": 300,
+		"uses":        1,
+		"scope": map[string]any{
+			"tool":  "fs.write",
+			"paths": []string{"/workspace/**"},
+		},
+	})
+	req = httptest.NewRequest(http.MethodPost, "/v1/approvals/"+approval2.ID+"/approve", bytes.NewBuffer(body))
+	rr = httptest.NewRecorder()
+	s.handleApprove(rr, req, approval2.ID)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if resp.ApprovalMode != model.ApprovalModeScopedGrantOnly {
+		t.Fatalf("expected approval_mode %s, got %s", model.ApprovalModeScopedGrantOnly, resp.ApprovalMode)
+	}
+}
+
+func newRunnerStub(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/exec/fs" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"bytes": 5})
+	}))
+	t.Cleanup(srv.Close)
+	return srv
 }

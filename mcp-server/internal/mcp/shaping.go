@@ -22,7 +22,7 @@ func ShapeTools(tokens []TokenInfo) []ToolDef {
 		deletePaths []string
 	)
 	for _, token := range tokens {
-		if token.Mode != "scoped" || token.Scope == nil {
+		if !isScopedMode(token.Mode) || token.Scope == nil {
 			continue
 		}
 		switch token.Scope.Tool {
@@ -52,6 +52,10 @@ func ShapeTools(tokens []TokenInfo) []ToolDef {
 		})
 	}
 	return tools
+}
+
+func isScopedMode(mode string) bool {
+	return mode == "scoped_grant_only" || mode == "scoped"
 }
 
 func appendUnique(dst []string, values ...string) []string {

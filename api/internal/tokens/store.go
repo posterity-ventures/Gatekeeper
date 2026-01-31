@@ -69,7 +69,7 @@ func (s *Store) ListScopedBySession(sessionID string) []model.Token {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.listActiveLocked(func(token model.Token) bool {
-		if token.Mode != "scoped" {
+		if !isScopedMode(token.Mode) {
 			return false
 		}
 		if sessionID != "" && token.SessionID != sessionID {
@@ -153,12 +153,12 @@ func validateToken(token model.Token, action model.Action) (bool, string) {
 	}
 	matches := false
 	switch token.Mode {
-	case "one_shot":
+	case model.ApprovalModeOneShotRunNow, "one_shot":
 		hash, err := model.ActionHash(action)
 		if err == nil && token.ActionHash == hash {
 			matches = true
 		}
-	case "scoped":
+	case model.ApprovalModeScopedGrantOnly, "scoped":
 		if token.Scope != nil && scopeMatches(*token.Scope, action) {
 			matches = true
 		}
@@ -167,6 +167,10 @@ func validateToken(token model.Token, action model.Action) (bool, string) {
 		return false, "scope_mismatch"
 	}
 	return true, ""
+}
+
+func isScopedMode(mode string) bool {
+	return mode == model.ApprovalModeScopedGrantOnly || mode == "scoped"
 }
 
 func contains(list []string, value string) bool {

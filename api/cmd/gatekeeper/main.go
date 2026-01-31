@@ -33,6 +33,7 @@ const (
 	reasonPayloadTooLarge        = "payload_too_large"
 	reasonFsWritePayloadTooLarge = "fs_write_payload_too_large"
 	reasonRateLimited            = "rate_limited"
+	reasonInvalidApprovalMode    = "invalid_approval_mode"
 )
 
 type Config struct {
@@ -310,6 +311,17 @@ type ApproveRequest struct {
 	Scope      *model.Scope `json:"scope,omitempty"`
 }
 
+func normalizeApprovalMode(mode string) string {
+	switch strings.TrimSpace(mode) {
+	case "one_shot", model.ApprovalModeOneShotRunNow:
+		return model.ApprovalModeOneShotRunNow
+	case "scoped", model.ApprovalModeScopedGrantOnly:
+		return model.ApprovalModeScopedGrantOnly
+	default:
+		return ""
+	}
+}
+
 func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(r.URL.Path, "/v1/approvals/") {
 		http.NotFound(w, r)
@@ -352,11 +364,14 @@ func (s *Server) handleApprovalGet(w http.ResponseWriter, r *http.Request, appro
 		return
 	}
 	resp := map[string]any{
-		"id":        approval.ID,
-		"status":    approval.Status,
-		"risk":      approval.Risk,
-		"reason":    approval.Reason,
-		"rule_hits": approval.RuleHits,
+		"id":                   approval.ID,
+		"status":               approval.Status,
+		"risk":                 approval.Risk,
+		"reason":               approval.Reason,
+		"rule_hits":            approval.RuleHits,
+		"approval_mode":        approval.ApprovalMode,
+		"executed_on_approval": approval.ExecutedOnApproval,
+		"token_consumed":       approval.TokenConsumed,
 	}
 	if approval.Status == model.ApprovalApproved && approval.TokenID != "" {
 		resp["token_id"] = approval.TokenID
@@ -371,11 +386,12 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request, approvalI
 	}
 	var req ApproveRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+		writeJSONError(w, http.StatusBadRequest, "invalid_json")
 		return
 	}
-	if req.Mode != "one_shot" && req.Mode != "scoped" {
-		http.Error(w, "invalid mode", http.StatusBadRequest)
+	approvalMode := normalizeApprovalMode(req.Mode)
+	if approvalMode == "" {
+		writeJSONError(w, http.StatusBadRequest, reasonInvalidApprovalMode)
 		return
 	}
 	if req.TTLSeconds <= 0 {
@@ -394,12 +410,12 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request, approvalI
 	token := model.Token{
 		SessionID:     approval.Action.SessionID,
 		AgentID:       approval.Action.AgentID,
-		Mode:          req.Mode,
+		Mode:          approvalMode,
 		TTLSeconds:    req.TTLSeconds,
 		UsesRemaining: req.Uses,
 		ApprovalID:    approval.ID,
 	}
-	if req.Mode == "one_shot" {
+	if approvalMode == model.ApprovalModeOneShotRunNow {
 		token.ActionHash = approval.ActionHash
 	} else {
 		if req.Scope == nil {
@@ -411,49 +427,65 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request, approvalI
 	token = s.tokens.Issue(token)
 	s.updateActiveTokensGauge()
 
-	if ok, updated, reason := s.tokens.ValidateAndConsume(token.TokenID, approval.Action); !ok {
-		http.Error(w, "token validation failed: "+reason, http.StatusBadRequest)
-		return
-	} else if updated != nil {
-		token = *updated
+	var execResult map[string]any
+	var runnerRejected bool
+	var err error
+	executedOnApproval := false
+	tokenConsumed := false
+	if approvalMode == model.ApprovalModeOneShotRunNow {
+		if ok, updated, reason := s.tokens.ValidateAndConsume(token.TokenID, approval.Action); !ok {
+			http.Error(w, "token validation failed: "+reason, http.StatusBadRequest)
+			return
+		} else if updated != nil {
+			token = *updated
+		}
+		s.updateActiveTokensGauge()
+		tokenConsumed = true
+		execResult, runnerRejected, err = s.executeAction(approval.Action, s.getEngine().Config.Allow.ShellExec.Argv0)
+		s.emit("execution_result", map[string]any{
+			"action_hash": approval.ActionHash,
+			"result":      execResult,
+		})
+		if err != nil {
+			status := http.StatusInternalServerError
+			if runnerRejected {
+				status = http.StatusForbidden
+				var rerr *runner.Error
+				if errors.As(err, &rerr) && rerr.StatusCode > 0 {
+					status = rerr.StatusCode
+				}
+			}
+			http.Error(w, err.Error(), status)
+			return
+		}
+		executedOnApproval = true
 	}
-	s.updateActiveTokensGauge()
 
-	approval, _ = s.approvals.Approve(approvalID, req.Mode, token.TokenID)
-	s.metrics.ApprovalsTotal.WithLabelValues("approved").Inc()
+	approval, _ = s.approvals.Approve(approvalID, approvalMode, token.TokenID, executedOnApproval, tokenConsumed)
+	s.metrics.ApprovalsTotal.WithLabelValues("approved", approvalMode).Inc()
 	s.metrics.ObserveApprovalLatency("approved", time.Since(approval.AskedAt))
 
 	s.emit("approval_decided", map[string]any{
-		"approval_id": approval.ID,
-		"decision":    "approved",
-		"mode":        req.Mode,
-		"token_id":    token.TokenID,
+		"approval_id":          approval.ID,
+		"decision":             "approved",
+		"approval_mode":        approvalMode,
+		"executed_on_approval": executedOnApproval,
+		"token_consumed":       tokenConsumed,
+		"token_id":             token.TokenID,
 	})
 	s.emit("token_issued", token)
-
-	execResult, runnerRejected, err := s.executeAction(approval.Action, s.getEngine().Config.Allow.ShellExec.Argv0)
-	s.emit("execution_result", map[string]any{
-		"action_hash": approval.ActionHash,
-		"result":      execResult,
-	})
-	if err != nil {
-		status := http.StatusInternalServerError
-		if runnerRejected {
-			status = http.StatusForbidden
-			var rerr *runner.Error
-			if errors.As(err, &rerr) && rerr.StatusCode > 0 {
-				status = rerr.StatusCode
-			}
-		}
-		http.Error(w, err.Error(), status)
-		return
+	resp := map[string]any{
+		"approval_id":          approval.ID,
+		"approval_mode":        approvalMode,
+		"executed_on_approval": executedOnApproval,
+		"token_consumed":       tokenConsumed,
+		"token_id":             token.TokenID,
+		"token":                token,
 	}
-
-	writeJSON(w, map[string]any{
-		"approval_id": approval.ID,
-		"token":       token,
-		"result":      execResult,
-	})
+	if executedOnApproval {
+		resp["result"] = execResult
+	}
+	writeJSON(w, resp)
 }
 
 func (s *Server) handleDeny(w http.ResponseWriter, r *http.Request, approvalID string) {
@@ -466,11 +498,15 @@ func (s *Server) handleDeny(w http.ResponseWriter, r *http.Request, approvalID s
 		http.Error(w, "approval not found", http.StatusNotFound)
 		return
 	}
-	s.metrics.ApprovalsTotal.WithLabelValues("denied").Inc()
+	s.metrics.ApprovalsTotal.WithLabelValues("denied", "unknown").Inc()
 	s.metrics.ObserveApprovalLatency("denied", time.Since(approval.AskedAt))
 	s.emit("approval_decided", map[string]any{
-		"approval_id": approval.ID,
-		"decision":    "denied",
+		"approval_id":          approval.ID,
+		"decision":             "denied",
+		"approval_mode":        approval.ApprovalMode,
+		"executed_on_approval": approval.ExecutedOnApproval,
+		"token_consumed":       approval.TokenConsumed,
+		"token_id":             approval.TokenID,
 	})
 	writeJSON(w, map[string]any{"status": "denied"})
 }
