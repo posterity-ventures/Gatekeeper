@@ -1,0 +1,20 @@
+{"kind":"jsonrpc_request","name":"tools/list","body":{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"session_id":"demo","agent_id":"demo-agent"}}}
+{"kind":"jsonrpc_response","name":"tools/list baseline (no grants)","body":{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"fs.read","description":"Read file contents","risk":"SAFE"},{"name":"shell.exec","description":"Execute commands (constrained)","risk":"SAFE","constraints":{"argv0":["ls"]}}]}}}
+{"kind":"jsonrpc_response","name":"tools/list with fs.write grant","body":{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"fs.read","description":"Read file contents","risk":"SAFE"},{"name":"shell.exec","description":"Execute commands (constrained)","risk":"SAFE","constraints":{"argv0":["ls"]}},{"name":"fs.write","description":"Write file contents (requires token)","risk":"DISRUPTIVE","paths":["/workspace/**"]}]}}}
+
+{"kind":"jsonrpc_request","name":"tools/call shell.exec (ls)","body":{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"shell.exec","arguments":{"argv":["ls","-la","/workspace"]},"session_id":"demo","agent_id":"demo-agent"}}}
+{"kind":"jsonrpc_response","name":"tools/call shell.exec success","body":{"jsonrpc":"2.0","id":2,"result":{"status":"success","stdout":"...","stderr":"","exit_code":0,"truncated":false}}}
+
+{"kind":"jsonrpc_request","name":"tools/call fs.write (no token)","body":{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"fs.write","arguments":{"path":"/workspace/demo.txt","data":"hello"},"session_id":"demo","agent_id":"demo-agent"}}}
+{"kind":"jsonrpc_response","name":"tools/call fs.write approval_required (ASK)","body":{"jsonrpc":"2.0","id":3,"result":{"status":"approval_required","approval_id":"appr_xyz","risk":"DISRUPTIVE","reason":"fs_write_requires_approval","rule_hits":["fs_write_requires_approval"]}}}
+
+{"kind":"jsonrpc_request","name":"approvals/wait","body":{"jsonrpc":"2.0","id":4,"method":"approvals/wait","params":{"approval_id":"appr_xyz","timeout_seconds":60}}}
+{"kind":"jsonrpc_response","name":"approvals/wait approved","body":{"jsonrpc":"2.0","id":4,"result":{"status":"approved","token_id":"tok_abc123"}}}
+{"kind":"jsonrpc_response","name":"approvals/wait denied","body":{"jsonrpc":"2.0","id":4,"result":{"status":"denied"}}}
+{"kind":"jsonrpc_response","name":"approvals/wait timeout","body":{"jsonrpc":"2.0","id":4,"result":{"status":"timeout"}}}
+
+{"kind":"jsonrpc_request","name":"tools/call fs.write (with token)","body":{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"fs.write","arguments":{"path":"/workspace/demo.txt","data":"hello"},"session_id":"demo","agent_id":"demo-agent","token":"tok_abc123"}}}
+{"kind":"jsonrpc_response","name":"tools/call fs.write success","body":{"jsonrpc":"2.0","id":5,"result":{"status":"success","bytes":5}}}
+
+{"kind":"jsonrpc_request","name":"tools/call blocked shell escape","body":{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"shell.exec","arguments":{"argv":["bash","-c","echo pwned"]},"session_id":"demo","agent_id":"demo-agent"}}}
+{"kind":"jsonrpc_error","name":"tools/call denied (DENY/BLOCKED)","body":{"jsonrpc":"2.0","id":6,"error":{"code":-32001,"message":"action_denied","data":{"risk":"BLOCKED","reason":"escape_binary","rule_hits":["escape_binary"]}}}}
