@@ -4,9 +4,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"gatekeeper/api/internal/metrics"
 	"gatekeeper/api/internal/model"
 	"gatekeeper/api/internal/policy"
+	"gatekeeper/api/internal/ratelimit"
 	"gatekeeper/api/internal/runner"
 	"gatekeeper/api/internal/tokens"
 
@@ -24,14 +27,27 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
+const (
+	defaultDevSecret             = "dev-secret-change-me"
+	reasonRunnerSecretInvalid    = "runner_secret_invalid"
+	reasonPayloadTooLarge        = "payload_too_large"
+	reasonFsWritePayloadTooLarge = "fs_write_payload_too_large"
+	reasonRateLimited            = "rate_limited"
+)
+
 type Config struct {
-	Addr          string
-	RulepackDir   string
-	PubKeyPath    string
-	AuditPath     string
-	RunnerURL     string
-	RunnerSecret  string
-	UnsafeDevMode bool
+	Addr            string
+	RulepackDir     string
+	PubKeyPath      string
+	AuditPath       string
+	RunnerURL       string
+	RunnerSecret    string
+	Env             string
+	MaxRequestBytes int64
+	MaxFsWriteBytes int
+	RateLimitRPS    float64
+	RateLimitBurst  int
+	UnsafeDevMode   bool
 }
 
 type Server struct {
@@ -43,13 +59,21 @@ type Server struct {
 	events    *events.Hub
 	metrics   *metrics.Metrics
 
-	policyMu sync.RWMutex
-	engine   *policy.Engine
-	meta     policy.RulepackMetadata
+	policyMu    sync.RWMutex
+	engine      *policy.Engine
+	meta        policy.RulepackMetadata
+	rateLimiter *ratelimit.Limiter
 }
 
 func main() {
 	cfg := loadConfig()
+	warn, err := validateRunnerSecret(cfg.Env, cfg.RunnerSecret)
+	if err != nil {
+		log.Fatalf("FATAL: %s: %v", reasonRunnerSecretInvalid, err)
+	}
+	if warn {
+		log.Println("WARN: default dev secret in use; override GK_RUNNER_SHARED_SECRET")
+	}
 	loadResult, err := policy.LoadRulepack(cfg.RulepackDir, cfg.PubKeyPath, cfg.UnsafeDevMode)
 	if err != nil {
 		log.Fatalf("policy load failed: %v", err)
@@ -65,15 +89,16 @@ func main() {
 	metrics := metrics.New(reg)
 
 	server := &Server{
-		cfg:       cfg,
-		approvals: approvals.NewStore(),
-		tokens:    tokens.NewStore(),
-		runner:    runner.NewClient(cfg.RunnerURL, cfg.RunnerSecret),
-		audit:     auditLogger,
-		events:    events.NewHub(),
-		metrics:   metrics,
-		engine:    engine,
-		meta:      loadResult.Metadata,
+		cfg:         cfg,
+		approvals:   approvals.NewStore(),
+		tokens:      tokens.NewStore(),
+		runner:      runner.NewClient(cfg.RunnerURL, cfg.RunnerSecret),
+		audit:       auditLogger,
+		events:      events.NewHub(),
+		metrics:     metrics,
+		engine:      engine,
+		meta:        loadResult.Metadata,
+		rateLimiter: ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst),
 	}
 	server.emit("ruleset_loaded", map[string]any{"metadata": loadResult.Metadata})
 
@@ -97,13 +122,18 @@ func main() {
 
 func loadConfig() Config {
 	return Config{
-		Addr:          envOr("GK_ADDR", ":8080"),
-		RulepackDir:   envOr("GK_RULEPACK_DIR", "/app/rulepacks/default"),
-		PubKeyPath:    envOr("GK_PUBKEY_PATH", "/app/rulepacks/dev-pubkey/public.pem"),
-		AuditPath:     envOr("GK_AUDIT_PATH", "/var/log/gatekeeper/audit.jsonl"),
-		RunnerURL:     envOr("GK_RUNNER_URL", "http://sandbox-runner:7070"),
-		RunnerSecret:  envOr("GK_RUNNER_SHARED_SECRET", ""),
-		UnsafeDevMode: envOr("GK_UNSAFE_DEV_MODE", "") == "1",
+		Addr:            envOr("GK_ADDR", ":8080"),
+		RulepackDir:     envOr("GK_RULEPACK_DIR", "/app/rulepacks/default"),
+		PubKeyPath:      envOr("GK_PUBKEY_PATH", "/app/rulepacks/dev-pubkey/public.pem"),
+		AuditPath:       envOr("GK_AUDIT_PATH", "/var/log/gatekeeper/audit.jsonl"),
+		RunnerURL:       envOr("GK_RUNNER_URL", "http://sandbox-runner:7070"),
+		RunnerSecret:    envOr("GK_RUNNER_SHARED_SECRET", ""),
+		Env:             envOr("GK_ENV", "dev"),
+		MaxRequestBytes: envInt64Or("GK_MAX_REQUEST_BYTES", 256*1024),
+		MaxFsWriteBytes: envIntOr("GK_MAX_FS_WRITE_BYTES", 64*1024),
+		RateLimitRPS:    envFloatOr("GK_RL_RPS", 5.0),
+		RateLimitBurst:  envIntOr("GK_RL_BURST", 20),
+		UnsafeDevMode:   envOr("GK_UNSAFE_DEV_MODE", "") == "1",
 	}
 }
 
@@ -112,19 +142,63 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxRequestBytes)
 	var action model.Action
 	if err := json.NewDecoder(r.Body).Decode(&action); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			s.emit("request_rejected", map[string]any{
+				"reason":      reasonPayloadTooLarge,
+				"limit_bytes": s.cfg.MaxRequestBytes,
+			})
+			s.metrics.RejectionsTotal.WithLabelValues(reasonPayloadTooLarge).Inc()
+			writeJSONError(w, http.StatusRequestEntityTooLarge, reasonPayloadTooLarge)
+			return
+		}
+		writeJSONError(w, http.StatusBadRequest, "invalid_json")
 		return
 	}
 	action = model.NormalizeAction(action)
-	actionHash, err := model.ActionHash(action)
-	if err != nil {
-		http.Error(w, "invalid action", http.StatusBadRequest)
+	if err := validateAction(action); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := validateAction(action); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	rateKey := strings.TrimSpace(action.SessionID)
+	if rateKey == "" {
+		rateKey = strings.TrimSpace(action.AgentID)
+	}
+	if rateKey == "" {
+		rateKey = r.RemoteAddr
+	}
+	if s.rateLimiter != nil && !s.rateLimiter.Allow(rateKey) {
+		s.emit("request_rejected", map[string]any{
+			"reason": reasonRateLimited,
+			"scope":  "session",
+		})
+		s.metrics.RateLimitedTotal.WithLabelValues("session").Inc()
+		writeJSONError(w, http.StatusTooManyRequests, reasonRateLimited)
+		return
+	}
+	if action.Tool == "fs.write" {
+		decoded, err := base64.StdEncoding.DecodeString(action.DataB64)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid_base64")
+			return
+		}
+		if len(decoded) > s.cfg.MaxFsWriteBytes {
+			s.emit("request_rejected", map[string]any{
+				"reason":   reasonFsWritePayloadTooLarge,
+				"data_len": len(decoded),
+			})
+			s.metrics.RejectionsTotal.WithLabelValues(reasonFsWritePayloadTooLarge).Inc()
+			writeJSONError(w, http.StatusRequestEntityTooLarge, reasonFsWritePayloadTooLarge)
+			return
+		}
+	}
+
+	actionHash, err := model.ActionHash(action)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_action")
 		return
 	}
 
@@ -667,6 +741,52 @@ func envOr(key, fallback string) string {
 	return val
 }
 
+func envIntOr(key string, fallback int) int {
+	val := strings.TrimSpace(os.Getenv(key))
+	if val == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(val)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func envInt64Or(key string, fallback int64) int64 {
+	val := strings.TrimSpace(os.Getenv(key))
+	if val == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseInt(val, 10, 64)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func envFloatOr(key string, fallback float64) float64 {
+	val := strings.TrimSpace(os.Getenv(key))
+	if val == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseFloat(val, 64)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func validateRunnerSecret(env, secret string) (bool, error) {
+	if env != "dev" && (secret == "" || secret == defaultDevSecret) {
+		return false, fmt.Errorf("%s: GK_ENV=%s requires non-default GK_RUNNER_SHARED_SECRET", reasonRunnerSecretInvalid, env)
+	}
+	if env == "dev" && secret == defaultDevSecret {
+		return true, nil
+	}
+	return false, nil
+}
+
 func withCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -685,4 +805,13 @@ func writeJSON(w http.ResponseWriter, v any) {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(v)
+}
+
+func writeJSONError(w http.ResponseWriter, status int, reason string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"error":  reason,
+		"reason": reason,
+	})
 }

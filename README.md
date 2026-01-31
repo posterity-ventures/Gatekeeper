@@ -17,7 +17,15 @@ Gatekeeper is the policy boundary.
 ./scripts/sign-rulepack.sh
 ```
 
-3) Build and run.
+3) Configure a local runner secret.
+
+```
+cp .env.example .env
+# or
+./scripts/rotate_dev_secret.sh
+```
+
+4) Build and run.
 
 ```
 docker compose up --build

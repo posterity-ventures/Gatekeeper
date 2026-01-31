@@ -14,6 +14,8 @@ type Metrics struct {
 	ActiveTokens           prometheus.Gauge
 	DeniesTotal            *prometheus.CounterVec
 	ApprovalLatencySeconds *prometheus.HistogramVec
+	RejectionsTotal        *prometheus.CounterVec
+	RateLimitedTotal       *prometheus.CounterVec
 }
 
 func New(reg *prometheus.Registry) *Metrics {
@@ -44,6 +46,14 @@ func New(reg *prometheus.Registry) *Metrics {
 			Name: "gk_denies_total",
 			Help: "Total denies by reason.",
 		}, []string{"reason"}),
+		RejectionsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gk_rejections_total",
+			Help: "Total request rejections by reason.",
+		}, []string{"reason"}),
+		RateLimitedTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gk_rate_limited_total",
+			Help: "Total rate limited requests by scope.",
+		}, []string{"scope"}),
 		ApprovalLatencySeconds: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "gk_approval_latency_seconds_bucket",
 			Help:    "Approval latency by decision.",
@@ -58,6 +68,8 @@ func New(reg *prometheus.Registry) *Metrics {
 		m.PolicyEvalSeconds,
 		m.ActiveTokens,
 		m.DeniesTotal,
+		m.RejectionsTotal,
+		m.RateLimitedTotal,
 		m.ApprovalLatencySeconds,
 	)
 

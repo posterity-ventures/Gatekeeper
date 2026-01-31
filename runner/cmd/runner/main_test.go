@@ -23,3 +23,27 @@ func TestRequireRunnerAuthMissingHeader(t *testing.T) {
 		t.Fatalf("expected body %q, got %q", runnerAuthFailureReason, got)
 	}
 }
+
+func TestValidateRunnerSecretProdDefault(t *testing.T) {
+	_, err := validateRunnerSecret("prod", defaultDevSecret)
+	if err == nil {
+		t.Fatalf("expected error for prod default secret")
+	}
+}
+
+func TestValidateRunnerSecretProdMissing(t *testing.T) {
+	_, err := validateRunnerSecret("prod", "")
+	if err == nil {
+		t.Fatalf("expected error for prod missing secret")
+	}
+}
+
+func TestValidateRunnerSecretDevDefaultWarns(t *testing.T) {
+	warn, err := validateRunnerSecret("dev", defaultDevSecret)
+	if err != nil {
+		t.Fatalf("unexpected error for dev default secret: %v", err)
+	}
+	if !warn {
+		t.Fatalf("expected warning for dev default secret")
+	}
+}
