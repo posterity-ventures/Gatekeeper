@@ -1,0 +1,83 @@
+package model
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"strings"
+	"time"
+)
+
+type Action struct {
+	Tool      string   `json:"tool"`
+	Argv      []string `json:"argv"`
+	Path      string   `json:"path"`
+	DataB64   string   `json:"data_b64"`
+	SessionID string   `json:"session_id"`
+	AgentID   string   `json:"agent_id"`
+}
+
+func NormalizeAction(a Action) Action {
+	if a.Argv == nil {
+		a.Argv = []string{}
+	}
+	a.Tool = strings.TrimSpace(a.Tool)
+	a.Path = strings.TrimSpace(a.Path)
+	a.SessionID = strings.TrimSpace(a.SessionID)
+	a.AgentID = strings.TrimSpace(a.AgentID)
+	return a
+}
+
+func ActionHash(a Action) (string, error) {
+	normalized := NormalizeAction(a)
+	b, err := json.Marshal(normalized)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
+type ApprovalStatus string
+
+const (
+	ApprovalPending  ApprovalStatus = "pending"
+	ApprovalApproved ApprovalStatus = "approved"
+	ApprovalDenied   ApprovalStatus = "denied"
+)
+
+type Approval struct {
+	ID         string         `json:"id"`
+	Action     Action         `json:"action"`
+	ActionHash string         `json:"action_hash"`
+	Risk       string         `json:"risk"`
+	RuleHits   []string       `json:"rule_hits"`
+	Status     ApprovalStatus `json:"status"`
+	AskedAt    time.Time      `json:"asked_at"`
+	DecidedAt  *time.Time     `json:"decided_at,omitempty"`
+	Decision   string         `json:"decision,omitempty"`
+	Mode       string         `json:"mode,omitempty"`
+	TokenID    string         `json:"token_id,omitempty"`
+}
+
+type Scope struct {
+	Tool         string   `json:"tool"`
+	Paths        []string `json:"paths,omitempty"`
+	Domains      []string `json:"domains,omitempty"`
+	Methods      []string `json:"methods,omitempty"`
+	CmdAllowlist []string `json:"cmd_allowlist,omitempty"`
+}
+
+type Token struct {
+	TokenID       string    `json:"token_id"`
+	SessionID     string    `json:"session_id"`
+	AgentID       string    `json:"agent_id"`
+	Mode          string    `json:"mode"`
+	ActionHash    string    `json:"action_hash,omitempty"`
+	Scope         *Scope    `json:"scope,omitempty"`
+	TTLSeconds    int       `json:"ttl_seconds"`
+	UsesRemaining int       `json:"uses_remaining"`
+	IssuedAt      time.Time `json:"issued_at"`
+	ExpiresAt     time.Time `json:"-"`
+	ApprovalID    string    `json:"approval_id,omitempty"`
+}

@@ -1,1 +1,71 @@
 # Gatekeeper
+
+Gatekeeper is a self-hosted execution gate for AI agents. Agents are untrusted.
+Gatekeeper is the policy boundary.
+
+## Quickstart
+
+1) Generate a dev keypair (private key is local-only).
+
+```
+./scripts/gen-dev-keypair.sh
+```
+
+2) Sign the default rulepack.
+
+```
+./scripts/sign-rulepack.sh
+```
+
+3) Build and run.
+
+```
+docker compose up --build
+```
+
+UI: `http://localhost:3000`  
+API: `http://localhost:8080`
+
+## Rulepack Signature
+
+Gatekeeper refuses to start if the rulepack signature fails. For local
+development, you can bypass verification:
+
+```
+GK_UNSAFE_DEV_MODE=1 docker compose up --build
+```
+
+## Token Semantics
+
+Tokens only satisfy policy decisions that are `ASK`. They never override `DENY`
+or `BLOCKED`. If an action should be approvable, the policy must return `ASK`.
+
+## Core Endpoints
+
+- `POST /v1/actions/submit`
+- `GET /v1/approvals/pending`
+- `POST /v1/approvals/{id}/approve`
+- `POST /v1/approvals/{id}/deny`
+- `POST /v1/tokens/validate`
+- `GET /v1/tokens/active`
+- `GET /v1/rulesets`
+- `POST /v1/rulesets/reload`
+- `GET /v1/events` (SSE)
+- `GET /metrics` (Prometheus)
+
+## Testing
+
+```
+go test ./...
+```
+
+The `reference-agent` container runs deterministic integration cases when
+`docker compose up --build` is executed.
+
+## Observability
+
+The `obs` profile starts Prometheus and Grafana:
+
+```
+docker compose --profile obs up --build
+```

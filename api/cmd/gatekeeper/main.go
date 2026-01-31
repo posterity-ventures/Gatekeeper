@@ -1,0 +1,664 @@
+package main
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"gatekeeper/api/internal/approvals"
+	"gatekeeper/api/internal/audit"
+	"gatekeeper/api/internal/events"
+	"gatekeeper/api/internal/metrics"
+	"gatekeeper/api/internal/model"
+	"gatekeeper/api/internal/policy"
+	"gatekeeper/api/internal/runner"
+	"gatekeeper/api/internal/tokens"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+)
+
+type Config struct {
+	Addr          string
+	RulepackDir   string
+	PubKeyPath    string
+	AuditPath     string
+	RunnerURL     string
+	UnsafeDevMode bool
+}
+
+type Server struct {
+	cfg       Config
+	approvals *approvals.Store
+	tokens    *tokens.Store
+	runner    *runner.Client
+	audit     *audit.Logger
+	events    *events.Hub
+	metrics   *metrics.Metrics
+
+	policyMu sync.RWMutex
+	engine   *policy.Engine
+	meta     policy.RulepackMetadata
+}
+
+func main() {
+	cfg := loadConfig()
+	loadResult, err := policy.LoadRulepack(cfg.RulepackDir, cfg.PubKeyPath, cfg.UnsafeDevMode)
+	if err != nil {
+		log.Fatalf("policy load failed: %v", err)
+	}
+	engine := &policy.Engine{Config: loadResult.Config}
+
+	auditLogger, err := audit.New(cfg.AuditPath)
+	if err != nil {
+		log.Fatalf("audit logger error: %v", err)
+	}
+
+	reg := prometheus.NewRegistry()
+	metrics := metrics.New(reg)
+
+	server := &Server{
+		cfg:       cfg,
+		approvals: approvals.NewStore(),
+		tokens:    tokens.NewStore(),
+		runner:    runner.NewClient(cfg.RunnerURL),
+		audit:     auditLogger,
+		events:    events.NewHub(),
+		metrics:   metrics,
+		engine:    engine,
+		meta:      loadResult.Metadata,
+	}
+	server.emit("ruleset_loaded", map[string]any{"metadata": loadResult.Metadata})
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/actions/submit", server.handleSubmit)
+	mux.HandleFunc("/v1/approvals/pending", server.handlePendingApprovals)
+	mux.HandleFunc("/v1/approvals/", server.handleApprovalDecision)
+	mux.HandleFunc("/v1/tokens/validate", server.handleTokenValidate)
+	mux.HandleFunc("/v1/tokens/active", server.handleTokensActive)
+	mux.HandleFunc("/v1/rulesets", server.handleRulesets)
+	mux.HandleFunc("/v1/rulesets/reload", server.handleRulesetsReload)
+	mux.HandleFunc("/v1/events", server.handleEvents)
+	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+
+	log.Printf("gatekeeper-api listening on %s", cfg.Addr)
+	if err := http.ListenAndServe(cfg.Addr, withCORS(mux)); err != nil {
+		log.Fatalf("server error: %v", err)
+	}
+}
+
+func loadConfig() Config {
+	return Config{
+		Addr:          envOr("GK_ADDR", ":8080"),
+		RulepackDir:   envOr("GK_RULEPACK_DIR", "/app/rulepacks/default"),
+		PubKeyPath:    envOr("GK_PUBKEY_PATH", "/app/rulepacks/dev-pubkey/public.pem"),
+		AuditPath:     envOr("GK_AUDIT_PATH", "/var/log/gatekeeper/audit.jsonl"),
+		RunnerURL:     envOr("GK_RUNNER_URL", "http://sandbox-runner:7070"),
+		UnsafeDevMode: envOr("GK_UNSAFE_DEV_MODE", "") == "1",
+	}
+}
+
+func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var action model.Action
+	if err := json.NewDecoder(r.Body).Decode(&action); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	action = model.NormalizeAction(action)
+	actionHash, err := model.ActionHash(action)
+	if err != nil {
+		http.Error(w, "invalid action", http.StatusBadRequest)
+		return
+	}
+	if err := validateAction(action); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	startEval := time.Now()
+	result := s.getEngine().Evaluate(action)
+	s.metrics.PolicyEvalSeconds.Observe(time.Since(startEval).Seconds())
+
+	decision := result.Decision
+	tokenID := tokenFromRequest(r)
+	tokenPresent := tokenID != ""
+	tokenUsed := false
+	if shouldTokenOverride(result.Decision, result.Risk) && tokenPresent {
+		valid, _, _ := s.tokens.ValidateAndConsume(tokenID, action)
+		if valid {
+			decision = "ALLOW"
+			tokenUsed = true
+		}
+	}
+
+	toolLabel := toolLabel(action.Tool)
+	s.metrics.RequestsTotal.WithLabelValues(toolLabel, result.Risk, decision).Inc()
+	if decision == "DENY" {
+		s.metrics.DeniesTotal.WithLabelValues(result.Reason).Inc()
+	}
+
+	s.emit("action_submitted", map[string]any{
+		"action_hash": actionHash,
+		"action":      sanitizeAction(action),
+	})
+	decisionEvent := map[string]any{
+		"action_hash": actionHash,
+		"decision":    decision,
+		"risk":        result.Risk,
+		"rule_hits":   result.RuleHits,
+		"reason":      result.Reason,
+		"token_present": tokenPresent,
+		"token_used":    tokenUsed,
+	}
+	if tokenUsed {
+		decisionEvent["token_id"] = tokenID
+	}
+	s.emit("decision_made", decisionEvent)
+
+	switch decision {
+	case "ALLOW":
+		execResult, runnerRejected, err := s.executeAction(action, result.AllowedArgv0)
+		s.emit("execution_result", map[string]any{
+			"action_hash": actionHash,
+			"result":      execResult,
+		})
+		if err != nil {
+			status := http.StatusInternalServerError
+			if runnerRejected {
+				status = http.StatusForbidden
+				var rerr *runner.Error
+				if errors.As(err, &rerr) && rerr.StatusCode > 0 {
+					status = rerr.StatusCode
+				}
+			}
+			http.Error(w, err.Error(), status)
+			return
+		}
+		writeJSON(w, map[string]any{
+			"decision":    decision,
+			"risk":        result.Risk,
+			"rule_hits":   result.RuleHits,
+			"action_hash": actionHash,
+			"result":      execResult,
+		})
+	case "ASK":
+		approval := s.approvals.Create(action, actionHash, result.Risk, result.RuleHits)
+		s.emit("approval_requested", map[string]any{
+			"approval_id": approval.ID,
+			"action_hash": actionHash,
+		})
+		writeJSON(w, map[string]any{
+			"decision":    decision,
+			"risk":        result.Risk,
+			"rule_hits":   result.RuleHits,
+			"action_hash": actionHash,
+			"approval_id": approval.ID,
+		})
+	default:
+		writeJSON(w, map[string]any{
+			"decision":    decision,
+			"risk":        result.Risk,
+			"rule_hits":   result.RuleHits,
+			"action_hash": actionHash,
+		})
+	}
+}
+
+func (s *Server) handlePendingApprovals(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	list := s.approvals.ListPending()
+	writeJSON(w, map[string]any{"approvals": list})
+}
+
+type ApproveRequest struct {
+	Mode       string       `json:"mode"`
+	TTLSeconds int          `json:"ttl_seconds"`
+	Uses       int          `json:"uses"`
+	Scope      *model.Scope `json:"scope,omitempty"`
+}
+
+func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) {
+	if !strings.HasPrefix(r.URL.Path, "/v1/approvals/") {
+		http.NotFound(w, r)
+		return
+	}
+	id := strings.TrimPrefix(r.URL.Path, "/v1/approvals/")
+	parts := strings.Split(id, "/")
+	if len(parts) < 2 {
+		http.Error(w, "invalid approval path", http.StatusBadRequest)
+		return
+	}
+	approvalID := parts[0]
+	action := parts[1]
+	switch action {
+	case "approve":
+		s.handleApprove(w, r, approvalID)
+	case "deny":
+		s.handleDeny(w, r, approvalID)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request, approvalID string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req ApproveRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	if req.Mode != "one_shot" && req.Mode != "scoped" {
+		http.Error(w, "invalid mode", http.StatusBadRequest)
+		return
+	}
+	if req.TTLSeconds <= 0 {
+		req.TTLSeconds = 300
+	}
+	if req.Uses <= 0 {
+		req.Uses = 1
+	}
+
+	approval, ok := s.approvals.Get(approvalID)
+	if !ok || approval.Status != model.ApprovalPending {
+		http.Error(w, "approval not pending", http.StatusNotFound)
+		return
+	}
+
+	token := model.Token{
+		SessionID:     approval.Action.SessionID,
+		AgentID:       approval.Action.AgentID,
+		Mode:          req.Mode,
+		TTLSeconds:    req.TTLSeconds,
+		UsesRemaining: req.Uses,
+		ApprovalID:    approval.ID,
+	}
+	if req.Mode == "one_shot" {
+		token.ActionHash = approval.ActionHash
+	} else {
+		if req.Scope == nil {
+			http.Error(w, "scope required for scoped approval", http.StatusBadRequest)
+			return
+		}
+		token.Scope = req.Scope
+	}
+	token = s.tokens.Issue(token)
+	s.updateActiveTokensGauge()
+
+	if ok, updated, reason := s.tokens.ValidateAndConsume(token.TokenID, approval.Action); !ok {
+		http.Error(w, "token validation failed: "+reason, http.StatusBadRequest)
+		return
+	} else if updated != nil {
+		token = *updated
+	}
+	s.updateActiveTokensGauge()
+
+	approval, _ = s.approvals.Approve(approvalID, req.Mode, token.TokenID)
+	s.metrics.ApprovalsTotal.WithLabelValues("approved").Inc()
+	s.metrics.ObserveApprovalLatency("approved", time.Since(approval.AskedAt))
+
+	s.emit("approval_decided", map[string]any{
+		"approval_id": approval.ID,
+		"decision":    "approved",
+		"mode":        req.Mode,
+		"token_id":    token.TokenID,
+	})
+	s.emit("token_issued", token)
+
+	execResult, runnerRejected, err := s.executeAction(approval.Action, s.getEngine().Config.Allow.ShellExec.Argv0)
+	s.emit("execution_result", map[string]any{
+		"action_hash": approval.ActionHash,
+		"result":      execResult,
+	})
+	if err != nil {
+		status := http.StatusInternalServerError
+		if runnerRejected {
+			status = http.StatusForbidden
+			var rerr *runner.Error
+			if errors.As(err, &rerr) && rerr.StatusCode > 0 {
+				status = rerr.StatusCode
+			}
+		}
+		http.Error(w, err.Error(), status)
+		return
+	}
+
+	writeJSON(w, map[string]any{
+		"approval_id": approval.ID,
+		"token":       token,
+		"result":      execResult,
+	})
+}
+
+func (s *Server) handleDeny(w http.ResponseWriter, r *http.Request, approvalID string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	approval, ok := s.approvals.Deny(approvalID)
+	if !ok {
+		http.Error(w, "approval not found", http.StatusNotFound)
+		return
+	}
+	s.metrics.ApprovalsTotal.WithLabelValues("denied").Inc()
+	s.metrics.ObserveApprovalLatency("denied", time.Since(approval.AskedAt))
+	s.emit("approval_decided", map[string]any{
+		"approval_id": approval.ID,
+		"decision":    "denied",
+	})
+	writeJSON(w, map[string]any{"status": "denied"})
+}
+
+func (s *Server) handleTokenValidate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var payload struct {
+		TokenID string       `json:"token_id"`
+		Action  model.Action `json:"action"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	payload.Action = model.NormalizeAction(payload.Action)
+	valid, token, reason := s.tokens.Validate(payload.TokenID, payload.Action)
+	writeJSON(w, map[string]any{
+		"valid":  valid,
+		"reason": reason,
+		"token":  token,
+	})
+}
+
+func (s *Server) handleTokensActive(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	list := s.tokens.ListActive()
+	s.metrics.ActiveTokens.Set(float64(len(list)))
+	writeJSON(w, map[string]any{"tokens": list})
+}
+
+func (s *Server) handleRulesets(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	s.policyMu.RLock()
+	meta := s.meta
+	s.policyMu.RUnlock()
+	writeJSON(w, map[string]any{"metadata": meta})
+}
+
+func (s *Server) handleRulesetsReload(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	result, err := policy.LoadRulepack(s.cfg.RulepackDir, s.cfg.PubKeyPath, s.cfg.UnsafeDevMode)
+	if err != nil {
+		s.emit("ruleset_rejected", map[string]any{"error": err.Error()})
+		http.Error(w, "ruleset rejected", http.StatusBadRequest)
+		return
+	}
+	s.policyMu.Lock()
+	s.engine = &policy.Engine{Config: result.Config}
+	s.meta = result.Metadata
+	s.policyMu.Unlock()
+	s.emit("ruleset_loaded", map[string]any{"metadata": result.Metadata})
+	writeJSON(w, map[string]any{"status": "ok"})
+}
+
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "stream unsupported", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+
+	ch := s.events.Subscribe()
+	defer s.events.Unsubscribe(ch)
+
+	heartbeat := time.NewTicker(15 * time.Second)
+	defer heartbeat.Stop()
+
+	for {
+		select {
+		case evt := <-ch:
+			payload, _ := json.Marshal(evt)
+			_, _ = w.Write([]byte("data: " + string(payload) + "\n\n"))
+			flusher.Flush()
+		case <-heartbeat.C:
+			_, _ = w.Write([]byte(": ping\n\n"))
+			flusher.Flush()
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
+
+func (s *Server) executeAction(action model.Action, allowedArgv0 []string) (map[string]any, bool, error) {
+	switch action.Tool {
+	case "shell.exec":
+		start := time.Now()
+		resp, err := s.runner.ExecShell(action, allowedArgv0)
+		if err != nil {
+			rejected, message := runnerErrorDetails(err)
+			return map[string]any{
+				"exit_code":       -1,
+				"stdout_len":      0,
+				"stderr_len":      0,
+				"truncated":       false,
+				"runner_rejected": rejected,
+				"error":           message,
+			}, rejected, err
+		}
+		s.metrics.ExecutionSeconds.WithLabelValues("shell", "allow").Observe(time.Since(start).Seconds())
+		return map[string]any{
+			"stdout":          audit.RedactString(resp.Stdout),
+			"stderr":          audit.RedactString(resp.Stderr),
+			"stdout_len":      len(resp.Stdout),
+			"stderr_len":      len(resp.Stderr),
+			"exit_code":       resp.ExitCode,
+			"truncated":       resp.Truncated,
+			"durationMs":      resp.DurationMs,
+			"runner_rejected": false,
+		}, false, nil
+	case "fs.read", "fs.write", "fs.delete":
+		start := time.Now()
+		resp, err := s.runner.ExecFs(action)
+		if err != nil {
+			rejected, message := runnerErrorDetails(err)
+			result := map[string]any{
+				"exit_code":       -1,
+				"stdout_len":      0,
+				"stderr_len":      0,
+				"truncated":       false,
+				"runner_rejected": rejected,
+				"error":           message,
+			}
+			if action.Tool == "fs.write" {
+				result["data_len"] = dataLenFromAction(action)
+			}
+			return result, rejected, err
+		}
+		s.metrics.ExecutionSeconds.WithLabelValues("fs", "allow").Observe(time.Since(start).Seconds())
+		result := map[string]any{
+			"bytes":           resp.Bytes,
+			"exit_code":       0,
+			"stdout_len":      0,
+			"stderr_len":      0,
+			"truncated":       false,
+			"runner_rejected": false,
+		}
+		if action.Tool == "fs.write" {
+			result["data_len"] = resp.Bytes
+		} else if resp.DataB64 != "" {
+			result["data_b64"] = resp.DataB64
+		}
+		return result, false, nil
+	case "net.fetch":
+		return map[string]any{
+			"exit_code":       -1,
+			"stdout_len":      0,
+			"stderr_len":      0,
+			"truncated":       false,
+			"runner_rejected": false,
+			"error":           "network disabled",
+		}, false, errors.New("network disabled")
+	default:
+		return map[string]any{
+			"exit_code":       -1,
+			"stdout_len":      0,
+			"stderr_len":      0,
+			"truncated":       false,
+			"runner_rejected": false,
+			"error":           "unsupported tool",
+		}, false, errors.New("unsupported tool")
+	}
+}
+
+func runnerErrorDetails(err error) (bool, string) {
+	if err == nil {
+		return false, ""
+	}
+	var rerr *runner.Error
+	if errors.As(err, &rerr) {
+		return true, rerr.Message
+	}
+	return false, err.Error()
+}
+
+func dataLenFromAction(action model.Action) int {
+	if action.Tool != "fs.write" || action.DataB64 == "" {
+		return 0
+	}
+	data, err := base64.StdEncoding.DecodeString(action.DataB64)
+	if err != nil {
+		return 0
+	}
+	return len(data)
+}
+
+func (s *Server) emit(eventType string, data any) {
+	evt := events.Event{
+		Type: eventType,
+		Time: time.Now().UTC(),
+		Data: data,
+	}
+	s.events.Publish(evt)
+	s.audit.Log(evt)
+}
+
+func (s *Server) updateActiveTokensGauge() {
+	active := s.tokens.ListActive()
+	s.metrics.ActiveTokens.Set(float64(len(active)))
+}
+
+func (s *Server) getEngine() *policy.Engine {
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
+	return s.engine
+}
+
+func validateAction(action model.Action) error {
+	switch action.Tool {
+	case "shell.exec":
+		if len(action.Argv) == 0 {
+			return errors.New("argv required")
+		}
+	case "fs.read", "fs.write", "fs.delete":
+		if action.Path == "" {
+			return errors.New("path required")
+		}
+		if action.Tool == "fs.write" && action.DataB64 == "" {
+			return errors.New("data_b64 required for fs.write")
+		}
+	case "net.fetch":
+		return errors.New("net.fetch not supported in PR1")
+	default:
+		return errors.New("unknown tool")
+	}
+	return nil
+}
+
+func shouldTokenOverride(decision string, risk string) bool {
+	return decision == "ASK" && risk != "BLOCKED"
+}
+
+func sanitizeAction(action model.Action) model.Action {
+	action.DataB64 = ""
+	return action
+}
+
+func toolLabel(tool string) string {
+	switch {
+	case strings.HasPrefix(tool, "shell"):
+		return "shell"
+	case strings.HasPrefix(tool, "fs."):
+		return "fs"
+	case strings.HasPrefix(tool, "net"):
+		return "net"
+	default:
+		return "other"
+	}
+}
+
+func tokenFromRequest(r *http.Request) string {
+	if v := r.Header.Get("X-GK-Token"); v != "" {
+		return v
+	}
+	auth := r.Header.Get("Authorization")
+	if strings.HasPrefix(auth, "Bearer ") {
+		return strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+	}
+	return ""
+}
+
+func envOr(key, fallback string) string {
+	val := os.Getenv(key)
+	if val == "" {
+		return fallback
+	}
+	return val
+}
+
+func withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-GK-Token")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(v)
+}

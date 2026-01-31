@@ -1,0 +1,75 @@
+package main
+
+import (
+	"encoding/json"
+	"log"
+	"net/http"
+	"time"
+
+	runnerexec "gatekeeper/runner/internal/exec"
+)
+
+func main() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/exec/shell", handleShell)
+	mux.HandleFunc("/v1/exec/fs", handleFs)
+	mux.HandleFunc("/v1/exec/net", handleNet)
+
+	server := &http.Server{
+		Addr:              ":7070",
+		ReadHeaderTimeout: 5 * time.Second,
+		Handler:           mux,
+	}
+
+	log.Printf("sandbox-runner listening on %s", server.Addr)
+	if err := server.ListenAndServe(); err != nil {
+		log.Fatalf("runner server error: %v", err)
+	}
+}
+
+func handleShell(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req runnerexec.ShellRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	resp, err := runnerexec.RunShell(req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	writeJSON(w, resp)
+}
+
+func handleFs(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req runnerexec.FsRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	resp, err := runnerexec.RunFs(req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	writeJSON(w, resp)
+}
+
+func handleNet(w http.ResponseWriter, r *http.Request) {
+	http.Error(w, "network disabled", http.StatusForbidden)
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		http.Error(w, "encode error", http.StatusInternalServerError)
+	}
+}

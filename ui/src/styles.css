@@ -1,0 +1,132 @@
+body {
+  font-family: Arial, sans-serif;
+  margin: 0;
+  padding: 0;
+  background: #0f1115;
+  color: #e6e6e6;
+}
+
+.page {
+  padding: 24px;
+}
+
+header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 24px;
+}
+
+h1 {
+  margin: 0;
+}
+
+.panel {
+  background: #161a22;
+  padding: 16px;
+  border-radius: 8px;
+  margin-bottom: 24px;
+  border: 1px solid #222837;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 8px;
+  border-bottom: 1px solid #262c3a;
+  text-align: left;
+}
+
+.mono {
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 12px;
+}
+
+.subtle {
+  color: #8c96aa;
+  font-size: 12px;
+}
+
+.empty {
+  color: #9aa3b2;
+  font-style: italic;
+}
+
+button {
+  margin-right: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: none;
+  cursor: pointer;
+  background: #4f7cff;
+  color: white;
+}
+
+button.secondary {
+  background: #2b3244;
+  color: #c8ceda;
+}
+
+.events {
+  max-height: 360px;
+  overflow: auto;
+}
+
+.event {
+  padding: 8px;
+  border-bottom: 1px solid #262c3a;
+}
+
+.event pre {
+  white-space: pre-wrap;
+  margin: 8px 0 0 0;
+  font-size: 12px;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal {
+  background: #161a22;
+  padding: 20px;
+  border-radius: 8px;
+  width: 480px;
+  border: 1px solid #2b3244;
+}
+
+.field {
+  margin-bottom: 12px;
+}
+
+label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: #9aa3b2;
+}
+
+input,
+select,
+textarea {
+  width: 100%;
+  padding: 6px;
+  border-radius: 6px;
+  border: 1px solid #2b3244;
+  background: #0f1115;
+  color: #e6e6e6;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+}

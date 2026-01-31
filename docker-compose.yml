@@ -1,0 +1,91 @@
+services:
+  gatekeeper-api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    environment:
+      GK_ADDR: ":8080"
+      GK_RULEPACK_DIR: "/app/rulepacks/default"
+      GK_PUBKEY_PATH: "/app/rulepacks/dev-pubkey/public.pem"
+      GK_AUDIT_PATH: "/var/log/gatekeeper/audit.jsonl"
+      GK_RUNNER_URL: "http://sandbox-runner:7070"
+    volumes:
+      - ./rulepacks:/app/rulepacks:ro
+      - gk_audit:/var/log/gatekeeper
+    ports:
+      - "8080:8080"
+    networks:
+      - gk_agent_net
+      - gk_runner_net
+      - gk_public
+
+  gatekeeper-ui:
+    build:
+      context: .
+      dockerfile: ui/Dockerfile
+      args:
+        VITE_API_BASE: "http://localhost:8080"
+    ports:
+      - "3000:3000"
+    depends_on:
+      - gatekeeper-api
+    networks:
+      - gk_agent_net
+      - gk_public
+
+  sandbox-runner:
+    build:
+      context: .
+      dockerfile: runner/Dockerfile
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /workspace:rw,uid=1000,gid=1000,mode=0770
+    expose:
+      - "7070"
+    networks:
+      - gk_runner_net
+
+  reference-agent:
+    build:
+      context: .
+      dockerfile: reference-agent/Dockerfile
+    environment:
+      GK_API_BASE: "http://gatekeeper-api:8080"
+    depends_on:
+      - gatekeeper-api
+    networks:
+      - gk_agent_net
+
+  prometheus:
+    image: prom/prometheus:v2.51.0
+    profiles: ["obs"]
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    networks:
+      - gk_agent_net
+      - gk_public
+
+  grafana:
+    image: grafana/grafana:10.4.2
+    profiles: ["obs"]
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "3001:3000"
+    networks:
+      - gk_agent_net
+      - gk_public
+
+networks:
+  gk_runner_net:
+    internal: true
+  gk_agent_net:
+    internal: true
+  gk_public:
+
+volumes:
+  gk_audit:

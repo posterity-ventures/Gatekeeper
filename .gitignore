@@ -1,0 +1,11 @@
+.DS_Store
+node_modules
+dist
+.env
+*.log
+bin/
+/rulepacks/dev-pubkey/private.key
+/rulepacks/dev-pubkey/private.pem
+/rulepacks/dev-pubkey/private.key.pem
+/rulepacks/dev-pubkey/private_key
+/rulepacks/dev-pubkey/key.pem
