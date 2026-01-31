@@ -30,6 +30,7 @@ type Config struct {
 	PubKeyPath    string
 	AuditPath     string
 	RunnerURL     string
+	RunnerSecret  string
 	UnsafeDevMode bool
 }
 
@@ -67,7 +68,7 @@ func main() {
 		cfg:       cfg,
 		approvals: approvals.NewStore(),
 		tokens:    tokens.NewStore(),
-		runner:    runner.NewClient(cfg.RunnerURL),
+		runner:    runner.NewClient(cfg.RunnerURL, cfg.RunnerSecret),
 		audit:     auditLogger,
 		events:    events.NewHub(),
 		metrics:   metrics,
@@ -85,6 +86,7 @@ func main() {
 	mux.HandleFunc("/v1/rulesets", server.handleRulesets)
 	mux.HandleFunc("/v1/rulesets/reload", server.handleRulesetsReload)
 	mux.HandleFunc("/v1/events", server.handleEvents)
+	mux.HandleFunc("/healthz", server.handleHealthz)
 	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 
 	log.Printf("gatekeeper-api listening on %s", cfg.Addr)
@@ -100,6 +102,7 @@ func loadConfig() Config {
 		PubKeyPath:    envOr("GK_PUBKEY_PATH", "/app/rulepacks/dev-pubkey/public.pem"),
 		AuditPath:     envOr("GK_AUDIT_PATH", "/var/log/gatekeeper/audit.jsonl"),
 		RunnerURL:     envOr("GK_RUNNER_URL", "http://sandbox-runner:7070"),
+		RunnerSecret:  envOr("GK_RUNNER_SHARED_SECRET", ""),
 		UnsafeDevMode: envOr("GK_UNSAFE_DEV_MODE", "") == "1",
 	}
 }
@@ -152,11 +155,11 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		"action":      sanitizeAction(action),
 	})
 	decisionEvent := map[string]any{
-		"action_hash": actionHash,
-		"decision":    decision,
-		"risk":        result.Risk,
-		"rule_hits":   result.RuleHits,
-		"reason":      result.Reason,
+		"action_hash":   actionHash,
+		"decision":      decision,
+		"risk":          result.Risk,
+		"rule_hits":     result.RuleHits,
+		"reason":        result.Reason,
 		"token_present": tokenPresent,
 		"token_used":    tokenUsed,
 	}
@@ -394,6 +397,27 @@ func (s *Server) handleTokensActive(w http.ResponseWriter, r *http.Request) {
 	list := s.tokens.ListActive()
 	s.metrics.ActiveTokens.Set(float64(len(list)))
 	writeJSON(w, map[string]any{"tokens": list})
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	s.policyMu.RLock()
+	meta := s.meta
+	s.policyMu.RUnlock()
+	runnerOK := s.runner.Ping(2 * time.Second)
+	writeJSON(w, map[string]any{
+		"ok": true,
+		"ruleset": map[string]any{
+			"version": meta.Version,
+			"channel": meta.Channel,
+		},
+		"runner": map[string]any{
+			"ok": runnerOK,
+		},
+	})
 }
 
 func (s *Server) handleRulesets(w http.ResponseWriter, r *http.Request) {

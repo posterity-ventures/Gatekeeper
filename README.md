@@ -52,6 +52,13 @@ or `BLOCKED`. If an action should be approvable, the policy must return `ASK`.
 - `POST /v1/rulesets/reload`
 - `GET /v1/events` (SSE)
 - `GET /metrics` (Prometheus)
+- `GET /healthz`
+
+## Runner Authentication
+
+The API and runner share a token via `GK_RUNNER_SHARED_SECRET`. The API sends
+`X-Gatekeeper-Runner-Token` on runner requests; the runner rejects missing or
+invalid tokens.
 
 ## Testing
 

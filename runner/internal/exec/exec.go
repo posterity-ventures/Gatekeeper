@@ -16,7 +16,16 @@ import (
 const (
 	defaultTimeoutSeconds = 5
 	defaultMaxOutputBytes = 64 * 1024
-	workspaceRoot          = "/workspace"
+)
+
+var workspaceRoot = "/workspace"
+
+const (
+	reasonInvalidPath                   = "invalid_path"
+	reasonOutsideWorkspace              = "outside_workspace"
+	reasonSymlinkEscape                 = "symlink_escape"
+	reasonSymlinkResolutionFailed       = "symlink_resolution_failed"
+	reasonParentSymlinkResolutionFailed = "parent_symlink_resolution_failed"
 )
 
 var escapeBinaries = map[string]struct{}{
@@ -119,9 +128,9 @@ func RunShell(req ShellRequest) (*ShellResponse, error) {
 }
 
 func RunFs(req FsRequest) (*FsResponse, error) {
-	path, ok := workspacePath(req.Path)
+	path, ok, reason := workspaceRealPath(req.Op, req.Path)
 	if !ok {
-		return nil, fmt.Errorf("path %q outside workspace", req.Path)
+		return nil, errors.New(reason)
 	}
 	switch req.Op {
 	case "read":
@@ -155,19 +164,62 @@ func RunFs(req FsRequest) (*FsResponse, error) {
 	}
 }
 
-func workspacePath(input string) (string, bool) {
-	clean := filepath.Clean(input)
-	if !filepath.IsAbs(clean) {
-		clean = filepath.Join(workspaceRoot, clean)
+func workspaceRealPath(op, input string) (string, bool, string) {
+	if strings.TrimSpace(input) == "" {
+		return "", false, reasonInvalidPath
+	}
+	candidate := filepath.Clean(input)
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(workspaceRoot, candidate)
 	}
 	rootClean := filepath.Clean(workspaceRoot)
-	if clean == rootClean {
-		return clean, true
+	rootReal := rootClean
+	if resolvedRoot, err := filepath.EvalSymlinks(rootClean); err == nil {
+		rootReal = resolvedRoot
 	}
-	if strings.HasPrefix(clean, rootClean+string(filepath.Separator)) {
-		return clean, true
+	if !pathWithinRoot(candidate, rootClean) {
+		return "", false, reasonOutsideWorkspace
 	}
-	return "", false
+
+	switch op {
+	case "write":
+		dir := filepath.Dir(candidate)
+		base := filepath.Base(candidate)
+
+		realDir, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			return "", false, reasonParentSymlinkResolutionFailed
+		}
+		realPath := filepath.Join(realDir, base)
+		if !pathWithinRoot(realPath, rootReal) {
+			return "", false, reasonSymlinkEscape
+		}
+		return realPath, true, ""
+	case "read", "delete":
+		realPath, err := filepath.EvalSymlinks(candidate)
+		if err != nil {
+			dir := filepath.Dir(candidate)
+			base := filepath.Base(candidate)
+			realDir, err2 := filepath.EvalSymlinks(dir)
+			if err2 != nil {
+				return "", false, reasonSymlinkResolutionFailed
+			}
+			realPath = filepath.Join(realDir, base)
+		}
+		if !pathWithinRoot(realPath, rootReal) {
+			return "", false, reasonSymlinkEscape
+		}
+		return realPath, true, ""
+	default:
+		return "", false, "unsupported_op"
+	}
+}
+
+func pathWithinRoot(path, root string) bool {
+	if path == root {
+		return true
+	}
+	return strings.HasPrefix(path, root+string(filepath.Separator))
 }
 
 func isEscapeBinary(argv0 string) bool {

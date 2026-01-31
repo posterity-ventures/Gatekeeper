@@ -4,16 +4,24 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"os"
 	"time"
 
 	runnerexec "gatekeeper/runner/internal/exec"
 )
 
+const (
+	runnerAuthHeader        = "X-Gatekeeper-Runner-Token"
+	runnerAuthFailureReason = "runner_auth_failed"
+)
+
 func main() {
+	sharedSecret := os.Getenv("GK_RUNNER_SHARED_SECRET")
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1/exec/shell", handleShell)
-	mux.HandleFunc("/v1/exec/fs", handleFs)
-	mux.HandleFunc("/v1/exec/net", handleNet)
+	mux.HandleFunc("/healthz", handleHealthz)
+	mux.HandleFunc("/v1/exec/shell", requireRunnerAuth(sharedSecret, handleShell))
+	mux.HandleFunc("/v1/exec/fs", requireRunnerAuth(sharedSecret, handleFs))
+	mux.HandleFunc("/v1/exec/net", requireRunnerAuth(sharedSecret, handleNet))
 
 	server := &http.Server{
 		Addr:              ":7070",
@@ -65,6 +73,24 @@ func handleFs(w http.ResponseWriter, r *http.Request) {
 
 func handleNet(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "network disabled", http.StatusForbidden)
+}
+
+func handleHealthz(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+func requireRunnerAuth(secret string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if secret == "" || r.Header.Get(runnerAuthHeader) != secret {
+			http.Error(w, runnerAuthFailureReason, http.StatusUnauthorized)
+			return
+		}
+		next(w, r)
+	}
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

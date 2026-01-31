@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,9 +13,12 @@ import (
 	"gatekeeper/api/internal/model"
 )
 
+const runnerAuthHeader = "X-Gatekeeper-Runner-Token"
+
 type Client struct {
 	baseURL string
 	http    *http.Client
+	secret  string
 }
 
 type Error struct {
@@ -26,9 +30,10 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("runner rejected (%d): %s", e.StatusCode, e.Message)
 }
 
-func NewClient(baseURL string) *Client {
+func NewClient(baseURL, secret string) *Client {
 	return &Client{
 		baseURL: baseURL,
+		secret:  secret,
 		http: &http.Client{
 			Timeout: 10 * time.Second,
 		},
@@ -88,6 +93,23 @@ func (c *Client) ExecFs(action model.Action) (*FsResponse, error) {
 	return resp, nil
 }
 
+func (c *Client) Ping(timeout time.Duration) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/healthz", nil)
+	if err != nil {
+		return false
+	}
+	c.addAuthHeader(req)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
 func fsOp(tool string) string {
 	switch tool {
 	case "fs.read":
@@ -111,6 +133,7 @@ func (c *Client) postJSON(path string, body any, out any) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	c.addAuthHeader(req)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return err
@@ -128,4 +151,11 @@ func (c *Client) postJSON(path string, body any, out any) error {
 		return err
 	}
 	return nil
+}
+
+func (c *Client) addAuthHeader(req *http.Request) {
+	if c.secret == "" {
+		return
+	}
+	req.Header.Set(runnerAuthHeader, c.secret)
 }

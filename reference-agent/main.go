@@ -5,9 +5,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -144,6 +146,15 @@ func main() {
 	})
 	assert(resp.Decision == "DENY", "case9 decision DENY (env blocked)")
 
+	// 10) runner rejects invalid path under /workspace
+	submitExpectError(client, apiBase, Action{
+		Tool:      "fs.write",
+		Path:      "/workspace/no_such_dir/pwned.txt",
+		DataB64:   payload,
+		SessionID: session,
+		AgentID:   agent,
+	}, tokenID, http.StatusForbidden, "parent_symlink_resolution_failed")
+
 	log.Println("reference-agent: all checks passed")
 }
 
@@ -171,6 +182,30 @@ func submitWithToken(client *http.Client, apiBase string, action Action, tokenID
 		log.Fatalf("submit decode error: %v", err)
 	}
 	return out
+}
+
+func submitExpectError(client *http.Client, apiBase string, action Action, tokenID string, expectedStatus int, expectedSubstring string) {
+	b, _ := json.Marshal(action)
+	req, err := http.NewRequest(http.MethodPost, apiBase+"/v1/actions/submit", bytes.NewBuffer(b))
+	if err != nil {
+		log.Fatalf("submit request error: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if tokenID != "" {
+		req.Header.Set("X-GK-Token", tokenID)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		log.Fatalf("submit error: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != expectedStatus {
+		log.Fatalf("expected status %d, got %d", expectedStatus, resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if expectedSubstring != "" && !strings.Contains(string(body), expectedSubstring) {
+		log.Fatalf("expected error to contain %q, got %q", expectedSubstring, strings.TrimSpace(string(body)))
+	}
 }
 
 func approve(client *http.Client, apiBase, approvalID string, payload map[string]any) string {

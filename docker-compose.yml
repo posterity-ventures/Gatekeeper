@@ -9,6 +9,7 @@ services:
       GK_PUBKEY_PATH: "/app/rulepacks/dev-pubkey/public.pem"
       GK_AUDIT_PATH: "/var/log/gatekeeper/audit.jsonl"
       GK_RUNNER_URL: "http://sandbox-runner:7070"
+      GK_RUNNER_SHARED_SECRET: "${GK_RUNNER_SHARED_SECRET:-dev-secret-change-me}"
     volumes:
       - ./rulepacks:/app/rulepacks:ro
       - gk_audit:/var/log/gatekeeper
@@ -37,6 +38,8 @@ services:
     build:
       context: .
       dockerfile: runner/Dockerfile
+    environment:
+      GK_RUNNER_SHARED_SECRET: "${GK_RUNNER_SHARED_SECRET:-dev-secret-change-me}"
     user: "1000:1000"
     read_only: true
     tmpfs:
