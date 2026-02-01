@@ -86,6 +86,12 @@ go test ./...
 The `reference-agent` container runs deterministic integration cases when
 `docker compose up --build` is executed.
 
+To ensure deterministic Docker builds, keep vendored Go modules up to date:
+
+```
+sh scripts/check_vendor_clean.sh
+```
+
 ## Security Regressions
 
 The Anton Incident Suite validates blocked paths, shell escapes, and destructive patterns:

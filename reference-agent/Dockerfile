@@ -1,10 +1,10 @@
 FROM golang:1.22-alpine AS build
 
 WORKDIR /src
-ENV GOFLAGS=-mod=mod
 COPY go.mod ./
+COPY vendor/ ./vendor/
 COPY reference-agent/ ./reference-agent/
-RUN go build -o /out/reference-agent ./reference-agent
+RUN go build -mod=vendor -o /out/reference-agent ./reference-agent
 
 FROM alpine:3.19
 WORKDIR /app
