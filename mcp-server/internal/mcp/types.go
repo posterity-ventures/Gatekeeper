@@ -52,11 +52,14 @@ type ToolsListResult struct {
 }
 
 type ToolDef struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	Risk        string         `json:"risk"`
-	Constraints map[string]any `json:"constraints,omitempty"`
-	Paths       []string       `json:"paths,omitempty"`
+	Name             string         `json:"name"`
+	Description      string         `json:"description"`
+	Risk             string         `json:"risk"`
+	Constraints      map[string]any `json:"constraints,omitempty"`
+	Paths            []string       `json:"paths,omitempty"`
+	Domains          []string       `json:"domains,omitempty"`
+	Methods          []string       `json:"methods,omitempty"`
+	MaxResponseBytes int            `json:"max_response_bytes,omitempty"`
 }
 
 type ApprovalRequiredResult struct {
@@ -73,17 +76,25 @@ type ApprovalWaitResult struct {
 }
 
 type Action struct {
-	Tool      string   `json:"tool"`
-	Argv      []string `json:"argv,omitempty"`
-	Path      string   `json:"path,omitempty"`
-	DataB64   string   `json:"data_b64,omitempty"`
-	SessionID string   `json:"session_id,omitempty"`
-	AgentID   string   `json:"agent_id,omitempty"`
+	Tool      string            `json:"tool"`
+	Argv      []string          `json:"argv,omitempty"`
+	Path      string            `json:"path,omitempty"`
+	DataB64   string            `json:"data_b64,omitempty"`
+	URL       string            `json:"url,omitempty"`
+	Method    string            `json:"method,omitempty"`
+	Headers   map[string]string `json:"headers,omitempty"`
+	BodyB64   string            `json:"body_b64,omitempty"`
+	SessionID string            `json:"session_id,omitempty"`
+	AgentID   string            `json:"agent_id,omitempty"`
 }
 
 type Scope struct {
-	Tool  string   `json:"tool"`
-	Paths []string `json:"paths,omitempty"`
+	Tool             string   `json:"tool"`
+	Paths            []string `json:"paths,omitempty"`
+	Domains          []string `json:"domains,omitempty"`
+	Methods          []string `json:"methods,omitempty"`
+	MaxBodyBytes     int      `json:"max_body_bytes,omitempty"`
+	MaxResponseBytes int      `json:"max_response_bytes,omitempty"`
 }
 
 type TokenInfo struct {

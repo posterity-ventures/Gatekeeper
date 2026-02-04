@@ -119,6 +119,23 @@ button.secondary {
   margin-bottom: 12px;
 }
 
+.checkboxes {
+  display: flex;
+  gap: 16px;
+}
+
+.checkboxes label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 0;
+  color: #c8ceda;
+}
+
+.checkboxes input {
+  width: auto;
+}
+
 label {
   display: block;
   margin-bottom: 4px;

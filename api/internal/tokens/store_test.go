@@ -1,6 +1,7 @@
 package tokens
 
 import (
+	"encoding/base64"
 	"testing"
 
 	"gatekeeper/api/internal/model"
@@ -111,5 +112,50 @@ func TestListScopedBySession(t *testing.T) {
 	}
 	if list[0].Mode != model.ApprovalModeScopedGrantOnly {
 		t.Fatalf("expected scoped token, got %s", list[0].Mode)
+	}
+}
+
+func TestScopedTokenNetFetch(t *testing.T) {
+	store := NewStore()
+	token := model.Token{
+		Mode:          model.ApprovalModeScopedGrantOnly,
+		TTLSeconds:    60,
+		UsesRemaining: 1,
+		Scope: &model.Scope{
+			Tool:         "net.fetch",
+			Domains:      []string{"example.com"},
+			Methods:      []string{"GET"},
+			MaxBodyBytes: 4,
+		},
+	}
+	token = store.Issue(token)
+
+	ok, _, _ := store.Validate(token.TokenID, model.Action{
+		Tool:   "net.fetch",
+		URL:    "https://example.com",
+		Method: "get",
+	})
+	if !ok {
+		t.Fatalf("expected net.fetch to match scope")
+	}
+
+	tooLarge := base64.StdEncoding.EncodeToString([]byte("0123456789"))
+	ok, _, _ = store.Validate(token.TokenID, model.Action{
+		Tool:    "net.fetch",
+		URL:     "https://example.com",
+		Method:  "GET",
+		BodyB64: tooLarge,
+	})
+	if ok {
+		t.Fatalf("expected body size to fail scope")
+	}
+
+	ok, _, _ = store.Validate(token.TokenID, model.Action{
+		Tool:   "net.fetch",
+		URL:    "https://other.com",
+		Method: "GET",
+	})
+	if ok {
+		t.Fatalf("expected non-allowlisted domain to fail scope")
 	}
 }

@@ -1,0 +1,3 @@
+networks:
+  gk_public:
+    internal: false

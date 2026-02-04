@@ -2,7 +2,9 @@ package tokens
 
 import (
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -137,6 +139,28 @@ func scopeMatches(scope model.Scope, action model.Action) bool {
 			return false
 		}
 		return matchesPath(action.Path, scope.Paths)
+	case "net.fetch":
+		if len(scope.Domains) == 0 || len(scope.Methods) == 0 {
+			return false
+		}
+		host := hostFromURL(action.URL)
+		if host == "" {
+			return false
+		}
+		if !containsFolded(scope.Domains, host) {
+			return false
+		}
+		method := strings.ToUpper(strings.TrimSpace(action.Method))
+		if !containsFolded(scope.Methods, method) {
+			return false
+		}
+		if scope.MaxBodyBytes > 0 && action.BodyB64 != "" {
+			data, err := base64.StdEncoding.DecodeString(action.BodyB64)
+			if err != nil || len(data) > scope.MaxBodyBytes {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }
@@ -200,6 +224,27 @@ func matchesPath(path string, patterns []string) bool {
 			continue
 		}
 		if clean == p {
+			return true
+		}
+	}
+	return false
+}
+
+func hostFromURL(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(parsed.Hostname())
+}
+
+func containsFolded(list []string, value string) bool {
+	if value == "" {
+		return false
+	}
+	needle := strings.ToLower(value)
+	for _, item := range list {
+		if strings.ToLower(item) == needle {
 			return true
 		}
 	}

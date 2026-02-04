@@ -1,10 +1,10 @@
 FROM golang:1.22-alpine AS build
 
 WORKDIR /src
-ENV GOFLAGS=-mod=mod
 COPY go.mod ./
+COPY vendor/ ./vendor/
 COPY api/ ./api/
-RUN go build -o /out/gatekeeper ./api/cmd/gatekeeper
+RUN go build -mod=vendor -o /out/gatekeeper ./api/cmd/gatekeeper
 
 FROM alpine:3.19
 RUN adduser -D -g '' gk && \
