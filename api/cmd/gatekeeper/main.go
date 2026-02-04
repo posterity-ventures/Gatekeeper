@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"gatekeeper/api/internal/approvals"
 	"gatekeeper/api/internal/audit"
+	"gatekeeper/api/internal/egress"
 	"gatekeeper/api/internal/events"
 	"gatekeeper/api/internal/metrics"
 	"gatekeeper/api/internal/model"
@@ -30,6 +32,7 @@ import (
 const (
 	defaultDevSecret             = "dev-secret-change-me"
 	reasonRunnerSecretInvalid    = "runner_secret_invalid"
+	reasonEgressSecretInvalid    = "egress_secret_invalid"
 	reasonPayloadTooLarge        = "payload_too_large"
 	reasonFsWritePayloadTooLarge = "fs_write_payload_too_large"
 	reasonRateLimited            = "rate_limited"
@@ -37,18 +40,23 @@ const (
 )
 
 type Config struct {
-	Addr            string
-	RulepackDir     string
-	PubKeyPath      string
-	AuditPath       string
-	RunnerURL       string
-	RunnerSecret    string
-	Env             string
-	MaxRequestBytes int64
-	MaxFsWriteBytes int
-	RateLimitRPS    float64
-	RateLimitBurst  int
-	UnsafeDevMode   bool
+	Addr               string
+	RulepackDir        string
+	PubKeyPath         string
+	AuditPath          string
+	RunnerURL          string
+	RunnerSecret       string
+	EgressURL          string
+	EgressSecret       string
+	EgressTimeout      time.Duration
+	EgressMaxResponse  int
+	EgressMaxBodyBytes int
+	Env                string
+	MaxRequestBytes    int64
+	MaxFsWriteBytes    int
+	RateLimitRPS       float64
+	RateLimitBurst     int
+	UnsafeDevMode      bool
 }
 
 type Server struct {
@@ -56,6 +64,7 @@ type Server struct {
 	approvals *approvals.Store
 	tokens    *tokens.Store
 	runner    *runner.Client
+	egress    *egress.Client
 	audit     *audit.Logger
 	events    *events.Hub
 	metrics   *metrics.Metrics
@@ -74,6 +83,13 @@ func main() {
 	}
 	if warn {
 		log.Println("WARN: default dev secret in use; override GK_RUNNER_SHARED_SECRET")
+	}
+	egressWarn, err := validateEgressSecret(cfg.Env, cfg.EgressSecret)
+	if err != nil {
+		log.Fatalf("FATAL: %s: %v", reasonEgressSecretInvalid, err)
+	}
+	if egressWarn {
+		log.Println("WARN: default dev egress secret in use; override GK_EGRESS_SHARED_SECRET")
 	}
 	loadResult, err := policy.LoadRulepack(cfg.RulepackDir, cfg.PubKeyPath, cfg.UnsafeDevMode)
 	if err != nil {
@@ -94,6 +110,7 @@ func main() {
 		approvals:   approvals.NewStore(),
 		tokens:      tokens.NewStore(),
 		runner:      runner.NewClient(cfg.RunnerURL, cfg.RunnerSecret),
+		egress:      egress.NewClient(cfg.EgressURL, cfg.EgressSecret, cfg.EgressTimeout, cfg.EgressMaxResponse),
 		audit:       auditLogger,
 		events:      events.NewHub(),
 		metrics:     metrics,
@@ -123,18 +140,23 @@ func main() {
 
 func loadConfig() Config {
 	return Config{
-		Addr:            envOr("GK_ADDR", ":8080"),
-		RulepackDir:     envOr("GK_RULEPACK_DIR", "/app/rulepacks/default"),
-		PubKeyPath:      envOr("GK_PUBKEY_PATH", "/app/rulepacks/dev-pubkey/public.pem"),
-		AuditPath:       envOr("GK_AUDIT_PATH", "/var/log/gatekeeper/audit.jsonl"),
-		RunnerURL:       envOr("GK_RUNNER_URL", "http://sandbox-runner:7070"),
-		RunnerSecret:    envOr("GK_RUNNER_SHARED_SECRET", ""),
-		Env:             envOr("GK_ENV", "dev"),
-		MaxRequestBytes: envInt64Or("GK_MAX_REQUEST_BYTES", 256*1024),
-		MaxFsWriteBytes: envIntOr("GK_MAX_FS_WRITE_BYTES", 64*1024),
-		RateLimitRPS:    envFloatOr("GK_RL_RPS", 5.0),
-		RateLimitBurst:  envIntOr("GK_RL_BURST", 20),
-		UnsafeDevMode:   envOr("GK_UNSAFE_DEV_MODE", "") == "1",
+		Addr:               envOr("GK_ADDR", ":8080"),
+		RulepackDir:        envOr("GK_RULEPACK_DIR", "/app/rulepacks/default"),
+		PubKeyPath:         envOr("GK_PUBKEY_PATH", "/app/rulepacks/dev-pubkey/public.pem"),
+		AuditPath:          envOr("GK_AUDIT_PATH", "/var/log/gatekeeper/audit.jsonl"),
+		RunnerURL:          envOr("GK_RUNNER_URL", "http://sandbox-runner:7070"),
+		RunnerSecret:       envOr("GK_RUNNER_SHARED_SECRET", ""),
+		EgressURL:          envOr("GK_EGRESS_URL", "http://egress-proxy:7080"),
+		EgressSecret:       envOr("GK_EGRESS_SHARED_SECRET", ""),
+		EgressTimeout:      envDurationOr("GK_EGRESS_TIMEOUT", 10*time.Second),
+		EgressMaxResponse:  envIntOr("GK_EGRESS_MAX_RESPONSE_BYTES", 1024*1024),
+		EgressMaxBodyBytes: envIntOr("GK_EGRESS_MAX_BODY_BYTES", 64*1024),
+		Env:                envOr("GK_ENV", "dev"),
+		MaxRequestBytes:    envInt64Or("GK_MAX_REQUEST_BYTES", 256*1024),
+		MaxFsWriteBytes:    envIntOr("GK_MAX_FS_WRITE_BYTES", 64*1024),
+		RateLimitRPS:       envFloatOr("GK_RL_RPS", 5.0),
+		RateLimitBurst:     envIntOr("GK_RL_BURST", 20),
+		UnsafeDevMode:      envOr("GK_UNSAFE_DEV_MODE", "") == "1",
 	}
 }
 
@@ -196,6 +218,22 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if action.Tool == "net.fetch" && action.BodyB64 != "" {
+		decoded, err := base64.StdEncoding.DecodeString(action.BodyB64)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid_base64")
+			return
+		}
+		if s.cfg.EgressMaxBodyBytes > 0 && len(decoded) > s.cfg.EgressMaxBodyBytes {
+			s.emit("request_rejected", map[string]any{
+				"reason":   "net_fetch_body_too_large",
+				"data_len": len(decoded),
+			})
+			s.metrics.RejectionsTotal.WithLabelValues("net_fetch_body_too_large").Inc()
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "net_fetch_body_too_large")
+			return
+		}
+	}
 
 	actionHash, err := model.ActionHash(action)
 	if err != nil {
@@ -211,11 +249,13 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	tokenID := tokenFromRequest(r)
 	tokenPresent := tokenID != ""
 	tokenUsed := false
+	var usedToken *model.Token
 	if shouldTokenOverride(result.Decision, result.Risk) && tokenPresent {
-		valid, _, _ := s.tokens.ValidateAndConsume(tokenID, action)
+		valid, updated, _ := s.tokens.ValidateAndConsume(tokenID, action)
 		if valid {
 			decision = "ALLOW"
 			tokenUsed = true
+			usedToken = updated
 		}
 	}
 
@@ -245,10 +285,14 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 
 	switch decision {
 	case "ALLOW":
-		execResult, runnerRejected, err := s.executeAction(action, result.AllowedArgv0)
+		var scope *model.Scope
+		if usedToken != nil {
+			scope = usedToken.Scope
+		}
+		execResult, runnerRejected, err := s.executeAction(action, result.AllowedArgv0, scope)
 		s.emit("execution_result", map[string]any{
 			"action_hash": actionHash,
-			"result":      execResult,
+			"result":      sanitizeExecResult(action, execResult),
 		})
 		if err != nil {
 			status := http.StatusInternalServerError
@@ -257,6 +301,11 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 				var rerr *runner.Error
 				if errors.As(err, &rerr) && rerr.StatusCode > 0 {
 					status = rerr.StatusCode
+				}
+			} else {
+				var eerr *egress.Error
+				if errors.As(err, &eerr) && eerr.StatusCode > 0 {
+					status = eerr.StatusCode
 				}
 			}
 			http.Error(w, err.Error(), status)
@@ -423,6 +472,12 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request, approvalI
 			return
 		}
 		token.Scope = req.Scope
+		if approval.Action.Tool == "net.fetch" {
+			if ok, reason := validateNetFetchScope(*req.Scope, s.getEngine().Config.Allow.NetFetch.Domains, s.getEngine().Config.Allow.NetFetch.Methods); !ok {
+				writeJSONError(w, http.StatusBadRequest, reason)
+				return
+			}
+		}
 	}
 	token = s.tokens.Issue(token)
 	s.updateActiveTokensGauge()
@@ -441,10 +496,10 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request, approvalI
 		}
 		s.updateActiveTokensGauge()
 		tokenConsumed = true
-		execResult, runnerRejected, err = s.executeAction(approval.Action, s.getEngine().Config.Allow.ShellExec.Argv0)
+		execResult, runnerRejected, err = s.executeAction(approval.Action, s.getEngine().Config.Allow.ShellExec.Argv0, nil)
 		s.emit("execution_result", map[string]any{
 			"action_hash": approval.ActionHash,
-			"result":      execResult,
+			"result":      sanitizeExecResult(approval.Action, execResult),
 		})
 		if err != nil {
 			status := http.StatusInternalServerError
@@ -453,6 +508,11 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request, approvalI
 				var rerr *runner.Error
 				if errors.As(err, &rerr) && rerr.StatusCode > 0 {
 					status = rerr.StatusCode
+				}
+			} else {
+				var eerr *egress.Error
+				if errors.As(err, &eerr) && eerr.StatusCode > 0 {
+					status = eerr.StatusCode
 				}
 			}
 			http.Error(w, err.Error(), status)
@@ -633,7 +693,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) executeAction(action model.Action, allowedArgv0 []string) (map[string]any, bool, error) {
+func (s *Server) executeAction(action model.Action, allowedArgv0 []string, scope *model.Scope) (map[string]any, bool, error) {
 	switch action.Tool {
 	case "shell.exec":
 		start := time.Now()
@@ -694,14 +754,22 @@ func (s *Server) executeAction(action model.Action, allowedArgv0 []string) (map[
 		}
 		return result, false, nil
 	case "net.fetch":
+		start := time.Now()
+		resp, err := s.egress.Fetch(action, scope)
+		if err != nil {
+			return map[string]any{
+				"error": err.Error(),
+			}, false, err
+		}
+		s.metrics.ExecutionSeconds.WithLabelValues("net", "allow").Observe(time.Since(start).Seconds())
 		return map[string]any{
-			"exit_code":       -1,
-			"stdout_len":      0,
-			"stderr_len":      0,
-			"truncated":       false,
-			"runner_rejected": false,
-			"error":           "network disabled",
-		}, false, errors.New("network disabled")
+			"status_code":  resp.StatusCode,
+			"content_type": resp.ContentType,
+			"body_b64":     resp.BodyB64,
+			"bytes":        resp.Bytes,
+			"truncated":    resp.Truncated,
+			"duration_ms":  resp.DurationMs,
+		}, false, nil
 	default:
 		return map[string]any{
 			"exit_code":       -1,
@@ -771,7 +839,12 @@ func validateAction(action model.Action) error {
 			return errors.New("data_b64 required for fs.write")
 		}
 	case "net.fetch":
-		return errors.New("net.fetch not supported in PR1")
+		if strings.TrimSpace(action.URL) == "" {
+			return errors.New("url required")
+		}
+		if strings.TrimSpace(action.Method) == "" {
+			action.Method = "GET"
+		}
 	default:
 		return errors.New("unknown tool")
 	}
@@ -784,7 +857,83 @@ func shouldTokenOverride(decision string, risk string) bool {
 
 func sanitizeAction(action model.Action) model.Action {
 	action.DataB64 = ""
+	action.BodyB64 = ""
+	action.Headers = nil
+	if action.Tool == "net.fetch" && action.URL != "" {
+		if parsed, err := url.Parse(strings.TrimSpace(action.URL)); err == nil {
+			action.URL = parsed.Hostname()
+		} else {
+			action.URL = ""
+		}
+	}
 	return action
+}
+
+func sanitizeExecResult(action model.Action, result map[string]any) map[string]any {
+	if action.Tool != "net.fetch" {
+		return result
+	}
+	safe := map[string]any{}
+	if parsed, err := url.Parse(strings.TrimSpace(action.URL)); err == nil {
+		if host := parsed.Hostname(); host != "" {
+			safe["host"] = host
+		}
+	}
+	if method := strings.ToUpper(strings.TrimSpace(action.Method)); method != "" {
+		safe["method"] = method
+	}
+	if v, ok := result["status_code"]; ok {
+		safe["status_code"] = v
+	}
+	if v, ok := result["bytes"]; ok {
+		safe["response_bytes"] = v
+	}
+	if v, ok := result["truncated"]; ok {
+		safe["truncated"] = v
+	}
+	if v, ok := result["duration_ms"]; ok {
+		safe["duration_ms"] = v
+	}
+	if v, ok := result["error"]; ok {
+		safe["block_reason"] = v
+	}
+	return safe
+}
+
+func validateNetFetchScope(scope model.Scope, allowedDomains []string, allowedMethods []string) (bool, string) {
+	if scope.Tool != "net.fetch" {
+		return false, "net_fetch_scope_tool_mismatch"
+	}
+	if len(scope.Domains) == 0 || len(scope.Methods) == 0 {
+		return false, "net_fetch_scope_missing"
+	}
+	for _, domain := range scope.Domains {
+		if !containsFolded(allowedDomains, domain) {
+			return false, "net_fetch_scope_domain_not_allowed"
+		}
+	}
+	for _, method := range scope.Methods {
+		if !containsFolded(allowedMethods, method) {
+			return false, "net_fetch_scope_method_not_allowed"
+		}
+	}
+	if scope.MaxBodyBytes < 0 || scope.MaxResponseBytes < 0 {
+		return false, "net_fetch_scope_invalid_limits"
+	}
+	return true, ""
+}
+
+func containsFolded(list []string, value string) bool {
+	if value == "" {
+		return false
+	}
+	needle := strings.ToLower(value)
+	for _, item := range list {
+		if strings.ToLower(item) == needle {
+			return true
+		}
+	}
+	return false
 }
 
 func toolLabel(tool string) string {
@@ -855,9 +1004,31 @@ func envFloatOr(key string, fallback float64) float64 {
 	return parsed
 }
 
+func envDurationOr(key string, fallback time.Duration) time.Duration {
+	val := strings.TrimSpace(os.Getenv(key))
+	if val == "" {
+		return fallback
+	}
+	parsed, err := time.ParseDuration(val)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
 func validateRunnerSecret(env, secret string) (bool, error) {
 	if env != "dev" && (secret == "" || secret == defaultDevSecret) {
 		return false, fmt.Errorf("%s: GK_ENV=%s requires non-default GK_RUNNER_SHARED_SECRET", reasonRunnerSecretInvalid, env)
+	}
+	if env == "dev" && secret == defaultDevSecret {
+		return true, nil
+	}
+	return false, nil
+}
+
+func validateEgressSecret(env, secret string) (bool, error) {
+	if env != "dev" && (secret == "" || secret == defaultDevSecret) {
+		return false, fmt.Errorf("%s: GK_ENV=%s requires non-default GK_EGRESS_SHARED_SECRET", reasonEgressSecretInvalid, env)
 	}
 	if env == "dev" && secret == defaultDevSecret {
 		return true, nil

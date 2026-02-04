@@ -9,12 +9,16 @@ import (
 )
 
 type Action struct {
-	Tool      string   `json:"tool"`
-	Argv      []string `json:"argv"`
-	Path      string   `json:"path"`
-	DataB64   string   `json:"data_b64"`
-	SessionID string   `json:"session_id"`
-	AgentID   string   `json:"agent_id"`
+	Tool      string            `json:"tool"`
+	Argv      []string          `json:"argv"`
+	Path      string            `json:"path"`
+	DataB64   string            `json:"data_b64"`
+	URL       string            `json:"url,omitempty"`
+	Method    string            `json:"method,omitempty"`
+	Headers   map[string]string `json:"headers,omitempty"`
+	BodyB64   string            `json:"body_b64,omitempty"`
+	SessionID string            `json:"session_id"`
+	AgentID   string            `json:"agent_id"`
 }
 
 func NormalizeAction(a Action) Action {
@@ -23,6 +27,12 @@ func NormalizeAction(a Action) Action {
 	}
 	a.Tool = strings.TrimSpace(a.Tool)
 	a.Path = strings.TrimSpace(a.Path)
+	a.URL = strings.TrimSpace(a.URL)
+	if a.Method == "" && a.Tool == "net.fetch" {
+		a.Method = "GET"
+	} else if a.Method != "" {
+		a.Method = strings.ToUpper(strings.TrimSpace(a.Method))
+	}
 	a.SessionID = strings.TrimSpace(a.SessionID)
 	a.AgentID = strings.TrimSpace(a.AgentID)
 	return a
@@ -70,11 +80,13 @@ type Approval struct {
 }
 
 type Scope struct {
-	Tool         string   `json:"tool"`
-	Paths        []string `json:"paths,omitempty"`
-	Domains      []string `json:"domains,omitempty"`
-	Methods      []string `json:"methods,omitempty"`
-	CmdAllowlist []string `json:"cmd_allowlist,omitempty"`
+	Tool             string   `json:"tool"`
+	Paths            []string `json:"paths,omitempty"`
+	Domains          []string `json:"domains,omitempty"`
+	Methods          []string `json:"methods,omitempty"`
+	MaxBodyBytes     int      `json:"max_body_bytes,omitempty"`
+	MaxResponseBytes int      `json:"max_response_bytes,omitempty"`
+	CmdAllowlist     []string `json:"cmd_allowlist,omitempty"`
 }
 
 type Token struct {

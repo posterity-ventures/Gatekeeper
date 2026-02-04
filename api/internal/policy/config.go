@@ -29,8 +29,8 @@ type PolicyConfig struct {
 }
 
 type RulepackMetadata struct {
-	Version               string `json:"version"`
-	Channel               string `json:"channel"`
-	CreatedAt             string `json:"created_at"`
-	MinGatekeeperVersion  string `json:"min_gatekeeper_version"`
+	Version              string `json:"version"`
+	Channel              string `json:"channel"`
+	CreatedAt            string `json:"created_at"`
+	MinGatekeeperVersion string `json:"min_gatekeeper_version"`
 }

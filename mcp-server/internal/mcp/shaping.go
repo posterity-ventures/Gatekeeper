@@ -16,10 +16,14 @@ func ShapeTools(tokens []TokenInfo) []ToolDef {
 	}
 
 	var (
-		hasWrite    bool
-		hasDelete   bool
-		writePaths  []string
-		deletePaths []string
+		hasWrite         bool
+		hasDelete        bool
+		hasFetch         bool
+		writePaths       []string
+		deletePaths      []string
+		fetchDomains     []string
+		fetchMethods     []string
+		fetchMaxResponse int
 	)
 	for _, token := range tokens {
 		if !isScopedMode(token.Mode) || token.Scope == nil {
@@ -32,6 +36,15 @@ func ShapeTools(tokens []TokenInfo) []ToolDef {
 		case "fs.delete":
 			hasDelete = true
 			deletePaths = appendUnique(deletePaths, token.Scope.Paths...)
+		case "net.fetch":
+			hasFetch = true
+			fetchDomains = appendUnique(fetchDomains, token.Scope.Domains...)
+			fetchMethods = appendUnique(fetchMethods, token.Scope.Methods...)
+			if token.Scope.MaxResponseBytes > 0 {
+				if fetchMaxResponse == 0 || token.Scope.MaxResponseBytes < fetchMaxResponse {
+					fetchMaxResponse = token.Scope.MaxResponseBytes
+				}
+			}
 		}
 	}
 
@@ -50,6 +63,19 @@ func ShapeTools(tokens []TokenInfo) []ToolDef {
 			Risk:        "DISRUPTIVE",
 			Paths:       deletePaths,
 		})
+	}
+	if hasFetch {
+		tool := ToolDef{
+			Name:        "net.fetch",
+			Description: "Fetch URL over HTTP",
+			Risk:        "DISRUPTIVE",
+			Domains:     fetchDomains,
+			Methods:     fetchMethods,
+		}
+		if fetchMaxResponse > 0 {
+			tool.MaxResponseBytes = fetchMaxResponse
+		}
+		tools = append(tools, tool)
 	}
 	return tools
 }

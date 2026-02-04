@@ -7,6 +7,9 @@ const defaultScope = JSON.stringify(
   null,
   2
 );
+const defaultNetFetchDomains = "example.com";
+
+const defaultNetFetchMethods = { GET: true, POST: false };
 
 const isOneShotMode = (mode) =>
   mode === "one_shot_run_now" || mode === "one_shot";
@@ -36,6 +39,12 @@ export default function App() {
   const [ttlSeconds, setTtlSeconds] = useState(300);
   const [uses, setUses] = useState(1);
   const [scopeJson, setScopeJson] = useState(defaultScope);
+  const [netFetchDomains, setNetFetchDomains] = useState(
+    defaultNetFetchDomains
+  );
+  const [netFetchMethods, setNetFetchMethods] = useState(
+    defaultNetFetchMethods
+  );
   const [approvalOutcome, setApprovalOutcome] = useState(null);
   const [modalError, setModalError] = useState("");
 
@@ -73,6 +82,18 @@ export default function App() {
     setTtlSeconds(300);
     setUses(1);
     setScopeJson(defaultScope);
+    if (approval?.action?.tool === "net.fetch") {
+      let host = defaultNetFetchDomains;
+      try {
+        const parsed = new URL(approval.action.url);
+        if (parsed.hostname) host = parsed.hostname;
+      } catch {}
+      setNetFetchDomains(host);
+      setNetFetchMethods(defaultNetFetchMethods);
+    } else {
+      setNetFetchDomains(defaultNetFetchDomains);
+      setNetFetchMethods(defaultNetFetchMethods);
+    }
     setModalError("");
   };
 
@@ -85,11 +106,26 @@ export default function App() {
       uses: Number(uses),
     };
     if (approvalMode === "scoped_grant_only") {
-      try {
-        payload.scope = JSON.parse(scopeJson);
-      } catch {
-        setModalError("Scope must be valid JSON for scoped grants.");
-        return;
+      if (activeApproval?.action?.tool === "net.fetch") {
+        const domains = netFetchDomains
+          .split(",")
+          .map((d) => d.trim())
+          .filter(Boolean);
+        const methods = Object.entries(netFetchMethods)
+          .filter(([, enabled]) => enabled)
+          .map(([method]) => method);
+        if (domains.length === 0 || methods.length === 0) {
+          setModalError("Provide at least one domain and method for net.fetch.");
+          return;
+        }
+        payload.scope = { tool: "net.fetch", domains, methods };
+      } else {
+        try {
+          payload.scope = JSON.parse(scopeJson);
+        } catch {
+          setModalError("Scope must be valid JSON for scoped grants.");
+          return;
+        }
       }
     }
     const res = await fetch(
@@ -266,14 +302,47 @@ export default function App() {
                 min="1"
               />
             </div>
-            <div className="field">
-              <label>Scope (JSON, required for scoped grants)</label>
-              <textarea
-                value={scopeJson}
-                onChange={(e) => setScopeJson(e.target.value)}
-                rows="6"
-              />
-            </div>
+            {activeApproval?.action?.tool === "net.fetch" ? (
+              <>
+                <div className="field">
+                  <label>Allowed domains (comma-separated)</label>
+                  <input
+                    type="text"
+                    value={netFetchDomains}
+                    onChange={(e) => setNetFetchDomains(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>Allowed methods</label>
+                  <div className="checkboxes">
+                    {["GET", "POST"].map((method) => (
+                      <label key={method}>
+                        <input
+                          type="checkbox"
+                          checked={netFetchMethods[method]}
+                          onChange={(e) =>
+                            setNetFetchMethods((prev) => ({
+                              ...prev,
+                              [method]: e.target.checked,
+                            }))
+                          }
+                        />
+                        {method}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="field">
+                <label>Scope (JSON, required for scoped grants)</label>
+                <textarea
+                  value={scopeJson}
+                  onChange={(e) => setScopeJson(e.target.value)}
+                  rows="6"
+                />
+              </div>
+            )}
             <div className="field subtle">
               Grant capability mints a scoped token and does not execute.
               Approve & run once executes immediately and consumes the token.

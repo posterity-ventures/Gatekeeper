@@ -1,0 +1,175 @@
+package fetch
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/base64"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"gatekeeper/egress-proxy/internal/ssrf"
+	"gatekeeper/egress-proxy/internal/types"
+)
+
+type Config struct {
+	Timeout          time.Duration
+	MaxResponseBytes int
+	MaxBodyBytes     int
+	AllowHTTP        bool
+}
+
+type Result struct {
+	StatusCode  int
+	ContentType string
+	BodyB64     string
+	Bytes       int
+	Truncated   bool
+	DurationMs  int64
+}
+
+type Error struct {
+	StatusCode int
+	Reason     string
+}
+
+func (e *Error) Error() string {
+	return e.Reason
+}
+
+var allowedHeaders = map[string]bool{
+	"accept":       true,
+	"content-type": true,
+}
+
+func Do(ctx context.Context, req types.FetchRequest, cfg Config) (*Result, error) {
+	parsed, err := url.Parse(strings.TrimSpace(req.URL))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return nil, &Error{StatusCode: http.StatusBadRequest, Reason: "invalid_url"}
+	}
+	if parsed.Scheme != "https" && !(cfg.AllowHTTP && parsed.Scheme == "http") {
+		return nil, &Error{StatusCode: http.StatusBadRequest, Reason: "invalid_scheme"}
+	}
+	method := strings.ToUpper(strings.TrimSpace(req.Method))
+	if method != http.MethodGet && method != http.MethodPost {
+		return nil, &Error{StatusCode: http.StatusBadRequest, Reason: "method_not_allowed"}
+	}
+	body, err := decodeBody(req.BodyB64, cfg.MaxBodyBytes)
+	if err != nil {
+		return nil, err
+	}
+	host := parsed.Hostname()
+	resolved, err := ssrf.ResolveAndFilter(ctx, host)
+	if err != nil {
+		if ssrf.IsBlockedHostError(err) {
+			return nil, &Error{StatusCode: http.StatusForbidden, Reason: "blocked_host"}
+		}
+		return nil, &Error{StatusCode: http.StatusBadRequest, Reason: "dns_failed"}
+	}
+	if len(resolved) == 0 {
+		return nil, &Error{StatusCode: http.StatusBadRequest, Reason: "dns_failed"}
+	}
+
+	timeout := cfg.Timeout
+	if req.TimeoutMs > 0 {
+		reqTimeout := time.Duration(req.TimeoutMs) * time.Millisecond
+		if reqTimeout < timeout {
+			timeout = reqTimeout
+		}
+	}
+	maxResp := cfg.MaxResponseBytes
+	if req.MaxResponseBytes > 0 && req.MaxResponseBytes < maxResp {
+		maxResp = req.MaxResponseBytes
+	}
+
+	dialer := &net.Dialer{Timeout: timeout}
+	targetIP := resolved[0].String()
+	targetPort := parsed.Port()
+	if targetPort == "" {
+		if parsed.Scheme == "https" {
+			targetPort = "443"
+		} else {
+			targetPort = "80"
+		}
+	}
+	transport := &http.Transport{
+		Proxy:           nil,
+		TLSClientConfig: &tls.Config{ServerName: host},
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, net.JoinHostPort(targetIP, targetPort))
+		},
+	}
+	client := &http.Client{
+		Timeout:       timeout,
+		Transport:     transport,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, method, parsed.String(), bytes.NewReader(body))
+	if err != nil {
+		return nil, &Error{StatusCode: http.StatusBadRequest, Reason: "invalid_request"}
+	}
+	httpReq.Host = parsed.Host
+	for k, v := range req.Headers {
+		if allowedHeaders[strings.ToLower(k)] {
+			httpReq.Header.Set(k, v)
+		}
+	}
+
+	start := time.Now()
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return nil, &Error{StatusCode: http.StatusBadGateway, Reason: "upstream_error"}
+	}
+	defer resp.Body.Close()
+
+	bodyBytes, truncated, err := readLimited(resp.Body, maxResp)
+	if err != nil {
+		return nil, &Error{StatusCode: http.StatusBadGateway, Reason: "upstream_error"}
+	}
+	contentType := strings.TrimSpace(resp.Header.Get("Content-Type"))
+	return &Result{
+		StatusCode:  resp.StatusCode,
+		ContentType: contentType,
+		BodyB64:     base64.StdEncoding.EncodeToString(bodyBytes),
+		Bytes:       len(bodyBytes),
+		Truncated:   truncated,
+		DurationMs:  time.Since(start).Milliseconds(),
+	}, nil
+}
+
+func decodeBody(bodyB64 string, maxBytes int) ([]byte, error) {
+	if strings.TrimSpace(bodyB64) == "" {
+		return nil, nil
+	}
+	data, err := base64.StdEncoding.DecodeString(bodyB64)
+	if err != nil {
+		return nil, &Error{StatusCode: http.StatusBadRequest, Reason: "invalid_base64"}
+	}
+	if maxBytes > 0 && len(data) > maxBytes {
+		return nil, &Error{StatusCode: http.StatusRequestEntityTooLarge, Reason: "body_too_large"}
+	}
+	return data, nil
+}
+
+func readLimited(r io.Reader, maxBytes int) ([]byte, bool, error) {
+	if maxBytes <= 0 {
+		b, err := io.ReadAll(r)
+		return b, false, err
+	}
+	limit := maxBytes + 1
+	limited := io.LimitReader(r, int64(limit))
+	b, err := io.ReadAll(limited)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, false, err
+	}
+	if len(b) > maxBytes {
+		return b[:maxBytes], true, nil
+	}
+	return b, false, nil
+}

@@ -1,6 +1,9 @@
 package policy
 
 import (
+	"net"
+	"net/netip"
+	"net/url"
 	"path/filepath"
 	"strings"
 
@@ -8,11 +11,11 @@ import (
 )
 
 type Result struct {
-	Risk          string
-	Decision      string
-	RuleHits      []string
-	Reason        string
-	AllowedArgv0  []string
+	Risk         string
+	Decision     string
+	RuleHits     []string
+	Reason       string
+	AllowedArgv0 []string
 }
 
 type Engine struct {
@@ -31,7 +34,7 @@ func (e *Engine) Evaluate(action model.Action) Result {
 	case "fs.delete":
 		return e.evalFsDelete(action)
 	case "net.fetch":
-		return Result{Risk: "SENSITIVE", Decision: "DENY", RuleHits: []string{"default_deny"}, Reason: "default_deny"}
+		return e.evalNetFetch(action)
 	default:
 		return Result{Risk: "SENSITIVE", Decision: "DENY", RuleHits: []string{"unknown_tool"}, Reason: "unknown_tool"}
 	}
@@ -99,6 +102,37 @@ func (e *Engine) evalFsDelete(action model.Action) Result {
 	return Result{Risk: "SENSITIVE", Decision: "DENY", RuleHits: []string{"default_deny"}, Reason: "default_deny"}
 }
 
+func (e *Engine) evalNetFetch(action model.Action) Result {
+	if strings.TrimSpace(action.URL) == "" {
+		return Result{Risk: "SENSITIVE", Decision: "DENY", RuleHits: []string{"net_fetch_invalid_url"}, Reason: "net_fetch_invalid_url"}
+	}
+	parsed, err := url.Parse(strings.TrimSpace(action.URL))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return Result{Risk: "SENSITIVE", Decision: "DENY", RuleHits: []string{"net_fetch_invalid_url"}, Reason: "net_fetch_invalid_url"}
+	}
+	if parsed.Scheme != "https" {
+		return Result{Risk: "SENSITIVE", Decision: "DENY", RuleHits: []string{"net_fetch_invalid_scheme"}, Reason: "net_fetch_invalid_scheme"}
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host == "" {
+		return Result{Risk: "SENSITIVE", Decision: "DENY", RuleHits: []string{"net_fetch_invalid_url"}, Reason: "net_fetch_invalid_url"}
+	}
+	if isBlockedHost(host) {
+		return Result{Risk: "BLOCKED", Decision: "DENY", RuleHits: []string{"net_fetch_blocked_host"}, Reason: "net_fetch_blocked_host"}
+	}
+	method := strings.ToUpper(strings.TrimSpace(action.Method))
+	if method == "" {
+		return Result{Risk: "SENSITIVE", Decision: "DENY", RuleHits: []string{"net_fetch_method_not_allowed"}, Reason: "net_fetch_method_not_allowed"}
+	}
+	if !containsFolded(e.Config.Allow.NetFetch.Domains, host) {
+		return Result{Risk: "SENSITIVE", Decision: "DENY", RuleHits: []string{"net_fetch_domain_not_allowed"}, Reason: "net_fetch_domain_not_allowed"}
+	}
+	if !containsFolded(e.Config.Allow.NetFetch.Methods, method) {
+		return Result{Risk: "SENSITIVE", Decision: "DENY", RuleHits: []string{"net_fetch_method_not_allowed"}, Reason: "net_fetch_method_not_allowed"}
+	}
+	return Result{Risk: "DISRUPTIVE", Decision: "ASK", RuleHits: []string{"net_fetch_requires_approval"}, Reason: "net_fetch_requires_approval"}
+}
+
 func matchShellPattern(argv []string, patterns []string) bool {
 	if len(patterns) == 0 {
 		return false
@@ -115,6 +149,19 @@ func matchShellPattern(argv []string, patterns []string) bool {
 func contains(list []string, value string) bool {
 	for _, item := range list {
 		if item == value {
+			return true
+		}
+	}
+	return false
+}
+
+func containsFolded(list []string, value string) bool {
+	if value == "" {
+		return false
+	}
+	needle := strings.ToLower(value)
+	for _, item := range list {
+		if strings.ToLower(item) == needle {
 			return true
 		}
 	}
@@ -141,6 +188,33 @@ func matchesPath(path string, patterns []string) bool {
 		if clean == p {
 			return true
 		}
+	}
+	return false
+}
+
+func isBlockedHost(host string) bool {
+	if host == "localhost" || strings.HasSuffix(host, ".local") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		addr, ok := netip.AddrFromSlice(ip)
+		if !ok {
+			return true
+		}
+		return isBlockedIP(addr)
+	}
+	return false
+}
+
+func isBlockedIP(addr netip.Addr) bool {
+	if !addr.IsGlobalUnicast() {
+		return true
+	}
+	if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() {
+		return true
+	}
+	if addr.IsMulticast() || addr.IsUnspecified() || addr.IsInterfaceLocalMulticast() {
+		return true
 	}
 	return false
 }

@@ -6,11 +6,16 @@ services:
     environment:
       GK_ENV: "${GK_ENV:-dev}"
       GK_ADDR: ":8080"
-      GK_RULEPACK_DIR: "/app/rulepacks/default"
+      GK_RULEPACK_DIR: "${GK_RULEPACK_DIR:-/app/rulepacks/default}"
       GK_PUBKEY_PATH: "/app/rulepacks/dev-pubkey/public.pem"
       GK_AUDIT_PATH: "/var/log/gatekeeper/audit.jsonl"
       GK_RUNNER_URL: "http://sandbox-runner:7070"
       GK_RUNNER_SHARED_SECRET: "${GK_RUNNER_SHARED_SECRET:-dev-secret-change-me}"
+      GK_EGRESS_URL: "http://egress-proxy:7080"
+      GK_EGRESS_SHARED_SECRET: "${GK_EGRESS_SHARED_SECRET:-dev-secret-change-me}"
+      GK_EGRESS_TIMEOUT: "${GK_EGRESS_TIMEOUT:-10s}"
+      GK_EGRESS_MAX_RESPONSE_BYTES: "${GK_EGRESS_MAX_RESPONSE_BYTES:-1048576}"
+      GK_EGRESS_MAX_BODY_BYTES: "${GK_EGRESS_MAX_BODY_BYTES:-65536}"
     volumes:
       - ./rulepacks:/app/rulepacks:ro
       - gk_audit:/var/log/gatekeeper
@@ -49,6 +54,21 @@ services:
     networks:
       - gk_agent_net
       - gk_public
+
+  egress-proxy:
+    build:
+      context: .
+      dockerfile: egress-proxy/Dockerfile
+    environment:
+      GK_EGRESS_SHARED_SECRET: "${GK_EGRESS_SHARED_SECRET:-dev-secret-change-me}"
+      GK_EGRESS_TIMEOUT: "${GK_EGRESS_TIMEOUT:-10s}"
+      GK_EGRESS_MAX_RESPONSE_BYTES: "${GK_EGRESS_MAX_RESPONSE_BYTES:-1048576}"
+      GK_EGRESS_MAX_BODY_BYTES: "${GK_EGRESS_MAX_BODY_BYTES:-65536}"
+    expose:
+      - "7080"
+    networks:
+      - gk_agent_net
+      - gk_egress_net
 
   sandbox-runner:
     build:
@@ -107,6 +127,9 @@ networks:
   gk_agent_net:
     internal: true
   gk_public:
+    internal: true
+  gk_egress_net:
+    internal: false
 
 volumes:
   gk_audit:

@@ -146,6 +146,31 @@ func toolCallToAction(p ToolCallParams) (Action, error) {
 		}
 		action.Path = path
 		action.DataB64 = base64.StdEncoding.EncodeToString([]byte(data))
+	case "net.fetch":
+		url, err := getString(p.Arguments, "url")
+		if err != nil || strings.TrimSpace(url) == "" {
+			return Action{}, errInvalidParams
+		}
+		method, _ := getOptionalString(p.Arguments, "method")
+		if strings.TrimSpace(method) == "" {
+			method = "GET"
+		}
+		headers, err := getStringMap(p.Arguments, "headers")
+		if err != nil {
+			return Action{}, errInvalidParams
+		}
+		body, _ := getOptionalString(p.Arguments, "body")
+		bodyB64, _ := getOptionalString(p.Arguments, "body_b64")
+		action.URL = url
+		action.Method = method
+		if len(headers) > 0 {
+			action.Headers = headers
+		}
+		if bodyB64 != "" {
+			action.BodyB64 = bodyB64
+		} else if body != "" {
+			action.BodyB64 = base64.StdEncoding.EncodeToString([]byte(body))
+		}
 	default:
 		return Action{}, errInvalidParams
 	}
@@ -194,4 +219,36 @@ func getStringSlice(args map[string]any, key string) ([]string, error) {
 		out = append(out, str)
 	}
 	return out, nil
+}
+
+func getStringMap(args map[string]any, key string) (map[string]string, error) {
+	val, ok := args[key]
+	if !ok {
+		return nil, nil
+	}
+	raw, ok := val.(map[string]any)
+	if !ok {
+		return nil, errInvalidParams
+	}
+	out := make(map[string]string, len(raw))
+	for k, v := range raw {
+		str, ok := v.(string)
+		if !ok {
+			return nil, errInvalidParams
+		}
+		out[k] = str
+	}
+	return out, nil
+}
+
+func getOptionalString(args map[string]any, key string) (string, error) {
+	val, ok := args[key]
+	if !ok {
+		return "", nil
+	}
+	str, ok := val.(string)
+	if !ok {
+		return "", errInvalidParams
+	}
+	return str, nil
 }

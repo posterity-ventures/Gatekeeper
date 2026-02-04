@@ -25,14 +25,25 @@ cp .env.example .env
 ./scripts/rotate_dev_secret.sh
 ```
 
-4) Build and run.
+4) Build and run (internal networks only).
 
 ```
 docker compose up --build
 ```
 
+In this mode, services communicate over internal networks and host ports are not
+published. Use the scripts in `scripts/` or `docker compose exec` for access.
+
+**Host access (optional)**  
+If you want to reach the UI/API/MCP from your laptop, use the host override:
+
+```
+docker compose -f docker-compose.yml -f docker-compose.host.yml up -d --build
+```
+
 UI: `http://localhost:3000`  
-API: `http://localhost:8080`
+API: `http://localhost:8080`  
+MCP: `http://localhost:8081/mcp`
 
 ## Rulepack Signature
 
@@ -70,6 +81,17 @@ the token on approval.
 
 Gatekeeper includes an MCP HTTP JSON-RPC proxy on `http://localhost:8081/mcp`.
 See `docs/MCP_PROXY.md` for usage and security notes.
+
+## Controlled Egress
+
+Outbound HTTP access is only available via a dedicated `egress-proxy` service
+and the `net.fetch` tool. See `docs/EGRESS_PROXY.md` for details and demo usage.
+
+To verify isolation:
+
+```
+sh scripts/test_egress_isolation.sh
+```
 
 ## Runner Authentication
 
