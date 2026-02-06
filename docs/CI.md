@@ -3,7 +3,7 @@
 Gatekeeper CI is split into two lanes:
 
 - `ci-fast`: required for pull requests and main pushes.
-- `ci-e2e`: required for main/nightly confidence and manual dispatch.
+- `ci-e2e`: required for deeper integration confidence.
 
 All checks are executed through scripts in `scripts/`; workflow YAML must not
 duplicate test logic.
@@ -15,28 +15,43 @@ duplicate test logic.
 1. `go test ./...`
 2. `node --test sdk/js/index.test.js`
 3. `scripts/test_sdk_js_packaging.sh`
+4. `scripts/test_branch_protection_policy.sh`
+5. `scripts/test_gatekeeper_bootstrap.sh`
+6. `scripts/test_preview_sdk_install.sh`
 
 Expected runtime:
 
-- Typical: 2-5 minutes
-- Upper bound target: < 10 minutes
+- Typical: 4-10 minutes
+- Upper bound target: < 15 minutes
 
 ### E2E lane (`scripts/ci_e2e.sh`)
 
 1. `scripts/test_sdk_js_contract.sh`
 2. `scripts/test_openclaw_first_run.sh`
-3. `scripts/test_openclaw_security.sh`
-4. `scripts/test_mcp_integration.sh`
+3. `scripts/test_gatekeeper_doctor.sh`
+4. `scripts/test_openclaw_security.sh`
+5. `scripts/test_mcp_integration.sh`
 
 Expected runtime:
 
-- Typical: 10-25 minutes
-- Upper bound target: < 45 minutes
+- Typical: 12-30 minutes
+- Upper bound target: < 50 minutes
 
 Strict mode behavior:
 
 - `ci-e2e` runs on pull requests in addition to `main` push/nightly.
-- This allows `ci-e2e / e2e-checks` to be configured as a required merge check.
+- This allows `e2e-checks` to be configured as a required merge check.
+
+## Compliance Lane
+
+Workflow:
+
+- `.github/workflows/compliance-branch-protection.yml`
+
+Purpose:
+
+- verify branch protection profile drift (`solo` or `strict`) on schedule and
+  manual dispatch.
 
 ## Local Reproduction
 
@@ -49,27 +64,22 @@ scripts/ci_e2e.sh
 
 ## Merge Protection Policy
 
-- Pull requests must pass `ci-fast`.
-- Main branch confidence is enforced by `ci-e2e` on pushes and nightly schedule.
+- Pull requests must pass required check contexts configured in branch protection.
+- Profile-based review policy is managed by `scripts/branch_protection_profile.sh`.
 - Any failure blocks release tagging until green.
 
 ## Required Check Naming Convention
 
 GitHub required checks must reference stable workflow/job contexts:
 
-- `ci-fast / fast-checks`
-- `ci-e2e / e2e-checks` (strict mode)
+- `fast-checks`
+- `e2e-checks`
 
-Static policy payload test in fast lane:
+Static payload regression test in fast lane:
 
 - `scripts/test_branch_protection_policy.sh`
 
-These names are derived from:
-
-- workflow `name` in `.github/workflows/*.yml`
-- job id in each workflow
-
-If you rename workflow/job identifiers, update GitHub branch protection and:
+If workflow/job identifiers are renamed, update GitHub branch protection and:
 
 - `docs/BRANCH_PROTECTION.md`
 - this document

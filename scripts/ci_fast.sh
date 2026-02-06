@@ -16,4 +16,10 @@ scripts/test_sdk_js_packaging.sh
 echo "[ci-fast] scripts/test_branch_protection_policy.sh"
 scripts/test_branch_protection_policy.sh
 
+echo "[ci-fast] scripts/test_gatekeeper_bootstrap.sh"
+scripts/test_gatekeeper_bootstrap.sh
+
+echo "[ci-fast] scripts/test_preview_sdk_install.sh"
+scripts/test_preview_sdk_install.sh
+
 echo "[ci-fast] PASS"

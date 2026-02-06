@@ -1,0 +1,64 @@
+name: compliance-branch-protection
+
+on:
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "Branch protection profile to verify"
+        required: true
+        default: "solo"
+        type: choice
+        options:
+          - solo
+          - strict
+      repo:
+        description: "Repository in OWNER/REPO form"
+        required: true
+        default: "posterity-ventures/Gatekeeper"
+        type: string
+      branch:
+        description: "Protected branch"
+        required: true
+        default: "main"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify-branch-protection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select verification parameters
+        id: vars
+        run: |
+          PROFILE="solo"
+          REPO="posterity-ventures/Gatekeeper"
+          BRANCH="main"
+
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            PROFILE="${{ github.event.inputs.profile }}"
+            REPO="${{ github.event.inputs.repo }}"
+            BRANCH="${{ github.event.inputs.branch }}"
+          fi
+
+          echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
+          echo "repo=${REPO}" >> "$GITHUB_OUTPUT"
+          echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify branch protection profile
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          chmod +x scripts/branch_protection_profile.sh
+          scripts/branch_protection_profile.sh \
+            --verify \
+            --profile "${{ steps.vars.outputs.profile }}" \
+            --repo "${{ steps.vars.outputs.repo }}" \
+            --branch "${{ steps.vars.outputs.branch }}"

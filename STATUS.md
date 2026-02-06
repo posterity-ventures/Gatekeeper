@@ -13,6 +13,9 @@
 - Milestone 9 complete: Gatekeeper doctor and operations runbook are implemented and validated.
 - Milestone 10 complete: branch protection policy, CI check naming conventions, and README badges are wired.
 - Milestone 11 complete: strict merge-gate enforcement artifacts are implemented and active on `posterity-ventures/Gatekeeper`.
+- Milestone 12 complete: branch protection profile automation and compliance drift workflow are implemented.
+- Milestone 13 complete: bootstrap onboarding and structured doctor diagnostics are implemented.
+- Milestone 14 complete: preview SDK artifact install path and smoke validation are implemented.
 - Validation is green for all milestone test commands listed below.
 
 ## Milestones
@@ -28,6 +31,9 @@
 9. Operator doctor + runbook hardening
 10. Branch protection + badge wiring
 11. Strict merge-gate enforcement
+12. Branch protection profiles + drift automation
+13. Bootstrap UX + structured doctor diagnostics
+14. Internal preview install + consumer smoke path
 
 ## Risks
 
@@ -489,8 +495,8 @@ Why:
 
 - `scripts/ci_fast.sh`
 - verify required checks exist in GitHub settings with exact names:
-  - `ci-fast / fast-checks`
-  - `ci-e2e / e2e-checks` (strict mode)
+  - `fast-checks`
+  - `e2e-checks` (strict mode)
 
 ### Validation Outcomes
 
@@ -556,7 +562,154 @@ Why:
 
 ### Next Steps
 
-- Optional Milestone 12: add automated compliance check workflow that runs `--verify` against branch protection on schedule and posts drift alerts.
+- Milestone 12: add profile-based branch protection policy and scheduled compliance verification.
+
+## Non-trivial Decision 12 (Milestone 12)
+
+Goal: choose how to support merge flexibility without losing deterministic branch controls.
+
+Option 1: single strict branch policy only  
+Option 2: profile-based policy (`solo`, `strict`) + drift verification workflow  
+Option 3: manual GitHub settings only
+
+Chosen: Option 2.
+
+Why:
+
+- Supports low-friction merges (`solo`) and stricter review posture (`strict`) with one policy engine.
+- Keeps branch policy reproducible and testable in-repo.
+- Adds scheduled verification to catch settings drift early.
+
+## Milestone 12 Result
+
+### What Changed
+
+- Added profile-aware policy script:
+  - `scripts/branch_protection_profile.sh`
+- Kept strict helper aligned via compatibility wrapper:
+  - `scripts/branch_protection_strict.sh`
+- Added compliance workflow:
+  - `.github/workflows/compliance-branch-protection.yml`
+- Updated branch protection documentation:
+  - `docs/BRANCH_PROTECTION.md`
+  - `docs/CI.md`
+- Updated deterministic payload tests:
+  - `scripts/test_branch_protection_policy.sh`
+
+### How To Test
+
+- `scripts/branch_protection_profile.sh --verify --profile solo --repo posterity-ventures/Gatekeeper`
+- `scripts/branch_protection_profile.sh --verify --profile strict --repo posterity-ventures/Gatekeeper`
+- `scripts/test_branch_protection_policy.sh`
+- `scripts/ci_fast.sh`
+
+### Validation Outcomes
+
+- Profile payload test: PASS
+- Profile verify/apply flow: PASS for both `solo` and `strict` profiles
+- Compliance workflow added for scheduled drift detection
+
+### Next Steps
+
+- Milestone 13: add one-command bootstrap and structured doctor output for operations tooling.
+
+## Non-trivial Decision 13 (Milestone 13)
+
+Goal: choose the fastest operator UX improvement with low implementation risk.
+
+Option 1: keep current multi-script manual onboarding  
+Option 2: add a unified bootstrap script plus machine-readable doctor output  
+Option 3: build full UI onboarding first
+
+Chosen: Option 2.
+
+Why:
+
+- Delivers immediate usability gains while preserving existing hardened scripts.
+- Keeps diagnostics consumable by support tooling and CI.
+- Avoids heavy dependencies or service-level changes.
+
+## Milestone 13 Result
+
+### What Changed
+
+- Added one-command bootstrap flow:
+  - `scripts/gatekeeper_bootstrap.sh`
+- Enhanced doctor script with structured output and stable exit codes:
+  - `scripts/gatekeeper_doctor.sh`
+  - `--format text|json`
+  - exit codes: `0`, `3`, `10`
+- Added deterministic bootstrap test:
+  - `scripts/test_gatekeeper_bootstrap.sh`
+- Extended doctor tests for JSON contract:
+  - `scripts/test_gatekeeper_doctor.sh`
+- Updated docs:
+  - `README.md`
+  - `docs/OPERATIONS_RUNBOOK.md`
+  - `docs/OPENCLAW_INTEGRATION.md`
+  - `docs/CI.md`
+
+### How To Test
+
+- `scripts/test_gatekeeper_bootstrap.sh`
+- `scripts/test_gatekeeper_doctor.sh`
+- `scripts/test_openclaw_first_run.sh`
+- `scripts/ci_e2e.sh`
+
+### Validation Outcomes
+
+- Bootstrap dry-run test: PASS
+- Doctor text + JSON contract tests: PASS
+- Doctor negative path JSON includes remediation details: PASS
+
+### Next Steps
+
+- Milestone 14: add internal preview artifact install helper and consumer smoke validation.
+
+## Non-trivial Decision 14 (Milestone 14)
+
+Goal: improve internal SDK adoption without public package publishing.
+
+Option 1: keep artifact-only output with no install helper  
+Option 2: add artifact install helper + deterministic smoke test  
+Option 3: publish npm beta
+
+Chosen: Option 2.
+
+Why:
+
+- Preserves internal-preview-only policy while making adoption materially easier.
+- Adds repeatable validation that installed preview artifacts are usable.
+- Avoids public registry blast radius.
+
+## Milestone 14 Result
+
+### What Changed
+
+- Added preview artifact install helper:
+  - `scripts/install_preview_sdk.sh`
+- Added preview install smoke test:
+  - `scripts/test_preview_sdk_install.sh`
+- Extended preview release metadata contract:
+  - `scripts/release_preview.sh`
+  - additional fields in `release-preview.json` (`package`, `files`, `install`, `sha256`)
+- Updated docs:
+  - `docs/RELEASE_PREVIEW.md`
+  - `README.md`
+  - `docs/CI.md`
+
+### How To Test
+
+- `scripts/release_preview.sh --tag preview/v0.1.0 --out-dir dist/release-preview/preview-v0.1.0`
+- `scripts/test_preview_sdk_install.sh`
+- `scripts/test_sdk_js_packaging.sh`
+- `scripts/ci_fast.sh`
+
+### Validation Outcomes
+
+- Preview artifact install helper: PASS (local artifact path)
+- Preview consumer smoke call (`listTools`) after install: PASS
+- Packaging parity test remains green: PASS
 
 ## Current State
 
@@ -571,3 +724,6 @@ Why:
 - Milestone 9: `COMPLETED`
 - Milestone 10: `COMPLETED`
 - Milestone 11: `COMPLETED`
+- Milestone 12: `COMPLETED`
+- Milestone 13: `COMPLETED`
+- Milestone 14: `COMPLETED`

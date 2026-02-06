@@ -14,7 +14,15 @@ For each preview tag, the pipeline creates:
 
 - SDK tarball from `npm pack` (`sdk/js`)
 - `SHA256SUMS` checksum file
-- `release-preview.json` metadata
+- `release-preview.json` metadata manifest
+
+`release-preview.json` includes machine-readable install fields:
+
+- `package.name`
+- `package.version`
+- `files.tarball`
+- `artifacts[].sha256`
+- `install.verify_checksum_by_default`
 
 Artifacts are uploaded to:
 
@@ -27,9 +35,31 @@ Artifacts are uploaded to:
 scripts/release_preview.sh --tag preview/v0.1.0
 ```
 
-Artifacts will be placed under:
+Artifacts are placed under:
 
 - `dist/release-preview/`
+
+## Consume Preview Artifact (Internal)
+
+Install from GitHub release assets:
+
+```bash
+scripts/install_preview_sdk.sh --tag preview/v0.1.0
+```
+
+Install from a local artifact directory (offline/internal testing):
+
+```bash
+scripts/install_preview_sdk.sh \
+  --tag preview/v0.1.0 \
+  --artifact-dir dist/release-preview/preview-v0.1.0
+```
+
+Run deterministic install + smoke test:
+
+```bash
+scripts/test_preview_sdk_install.sh
+```
 
 ## Validation Gates
 
@@ -43,4 +73,12 @@ This enforces package shape parity with CI expectations.
 
 - `npm publish` is intentionally not executed in preview flow.
 - Tag namespace `preview/v*` distinguishes non-production artifacts.
-- Consumers should verify `SHA256SUMS` before use.
+- `scripts/install_preview_sdk.sh` verifies `SHA256SUMS` by default.
+
+## Rollback
+
+If a preview artifact is invalid:
+
+1. Publish a corrected preview tag (for example `preview/v0.1.1`).
+2. Reinstall via `scripts/install_preview_sdk.sh --tag preview/v0.1.1`.
+3. Stop using the older preview tag in internal environments.

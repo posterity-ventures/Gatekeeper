@@ -3,23 +3,46 @@
 This runbook focuses on local/self-hosted Gatekeeper operations and first-line
 triage.
 
-## Baseline Health Check
+## First-Time Bootstrap
 
 Command:
+
+```bash
+scripts/gatekeeper_bootstrap.sh \
+  --workspace-root "/path/to/project" \
+  --openclaw-config "${HOME}/.openclaw/openclaw.json"
+```
+
+Expected output:
+
+- `Bootstrap complete.`
+- `Gatekeeper doctor status: HEALTHY ...`
+
+Remediation if bootstrap fails:
+
+- rerun with `--non-interactive` to remove prompt ambiguity
+- rerun with `--dry-run` to inspect exact command sequence
+- inspect compose logs: `docker compose -f docker-compose.yml -f docker-compose.host.yml logs --tail 200`
+
+## Baseline Health Check
+
+Text output:
 
 ```bash
 scripts/gatekeeper_doctor.sh --openclaw-config openclaw-config/local.json
 ```
 
-Expected output:
+Machine-readable output:
 
-- `Gatekeeper doctor status: HEALTHY (...)`
-- `[OK]` checks for API health, MCP baseline tools, and topology checks
+```bash
+scripts/gatekeeper_doctor.sh --openclaw-config openclaw-config/local.json --format json | jq
+```
 
-If failing:
+Exit codes:
 
-- inspect service logs with `docker compose logs --tail 200 <service>`
-- verify host endpoints `http://localhost:8080/healthz` and `http://localhost:8081/mcp`
+- `0`: healthy
+- `3`: dependency missing
+- `10`: health checks failed
 
 ## Symptom Matrix
 
@@ -81,14 +104,12 @@ Remediation:
 Command:
 
 ```bash
-scripts/gatekeeper_doctor.sh
+scripts/gatekeeper_doctor.sh --format json | jq '.checks[] | select(.name | startswith("compose.") or startswith("runtime."))'
 ```
 
 Expected output:
 
-- `[OK] Compose defines network gk_agent_net`
-- `[OK] Compose defines network gk_runner_net`
-- `[OK] Compose defines network gk_egress_net`
+- `status` is `ok` for `gk_agent_net`, `gk_runner_net`, `gk_egress_net`
 
 Remediation:
 
@@ -100,14 +121,34 @@ Remediation:
 Command:
 
 ```bash
-scripts/gatekeeper_doctor.sh
+scripts/gatekeeper_doctor.sh --format json | jq '.checks[] | select(.name=="compose.runner_secret")'
 ```
 
 Expected output:
 
-- no warning for `runner_secret_invalid` risk when `GK_ENV != dev`
+- no warning for secret hygiene when `GK_ENV != dev`
 
 Remediation:
 
 - set a non-default `GK_RUNNER_SHARED_SECRET` in `.env`
 - restart stack and rerun doctor
+
+### Symptom: Branch protection drift
+
+Command:
+
+```bash
+scripts/branch_protection_profile.sh --verify --profile solo --repo posterity-ventures/Gatekeeper
+```
+
+Expected output:
+
+- `Branch protection profile status (solo): COMPLIANT`
+
+Remediation:
+
+- restore expected profile:
+
+```bash
+scripts/branch_protection_profile.sh --apply --profile solo --repo posterity-ventures/Gatekeeper
+```
