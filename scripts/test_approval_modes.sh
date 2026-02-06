@@ -56,7 +56,7 @@ if [[ -z "$APPROVAL_ID" || "$APPROVAL_ID" == "null" ]]; then
   fail "missing approval_id"
 fi
 
-APPROVE=$(api_call '{"mode":"scoped_grant_only","ttl_seconds":300,"uses":1,"scope":{"tool":"fs.write","paths":["/workspace/**"]}}' \
+APPROVE=$(api_call '{"mode":"scoped_grant_only","ttl_seconds":300,"uses":1,"scope":{"tool":"fs.write","paths":["/workspace/approval-scoped.txt"]}}' \
   "${API_BASE}/v1/approvals/${APPROVAL_ID}/approve")
 
 echo "$APPROVE" | jq -e '.executed_on_approval == false' >/dev/null || fail "expected executed_on_approval=false"

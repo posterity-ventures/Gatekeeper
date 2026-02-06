@@ -1,11 +1,14 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"log"
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +30,9 @@ type Config struct {
 	MaxBodyBytes     int
 	AllowHTTP        bool
 	MaxRequestBytes  int64
+	AllowedDomains   []string
+	AllowedMethods   []string
+	AllowedCIDRs     []string
 }
 
 func main() {
@@ -57,10 +63,11 @@ func main() {
 		}
 		start := time.Now()
 		result, err := fetch.Do(r.Context(), req, fetch.Config{
-			Timeout:          cfg.Timeout,
-			MaxResponseBytes: cfg.MaxResponseBytes,
-			MaxBodyBytes:     cfg.MaxBodyBytes,
-			AllowHTTP:        cfg.AllowHTTP,
+			Timeout:            cfg.Timeout,
+			MaxResponseBytes:   cfg.MaxResponseBytes,
+			MaxBodyBytes:       cfg.MaxBodyBytes,
+			AllowHTTP:          cfg.AllowHTTP,
+			ExpectedPolicyHash: policyHash(cfg.AllowedDomains, cfg.AllowedMethods, cfg.AllowedCIDRs),
 		})
 		if err != nil {
 			if ferr, ok := err.(*fetch.Error); ok {
@@ -137,6 +144,9 @@ func loadConfig() Config {
 		MaxBodyBytes:     envIntOr("GK_EGRESS_MAX_BODY_BYTES", 64*1024),
 		AllowHTTP:        envOr("GK_EGRESS_ALLOW_HTTP", "") == "1",
 		MaxRequestBytes:  envInt64Or("GK_EGRESS_MAX_REQUEST_BYTES", 256*1024),
+		AllowedDomains:   envListOr("GK_EGRESS_ALLOWED_DOMAINS", "example.com,mcp-server"),
+		AllowedMethods:   envListOr("GK_EGRESS_ALLOWED_METHODS", "GET"),
+		AllowedCIDRs:     envListOr("GK_EGRESS_ALLOWED_CIDRS", ""),
 	}
 }
 
@@ -182,4 +192,60 @@ func envDurationOr(key string, fallback time.Duration) time.Duration {
 		return fallback
 	}
 	return parsed
+}
+
+func envListOr(key, fallback string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		raw = fallback
+	}
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := []string{}
+	seen := make(map[string]struct{})
+	for _, part := range parts {
+		item := strings.ToLower(strings.TrimSpace(part))
+		if item == "" {
+			continue
+		}
+		if _, ok := seen[item]; ok {
+			continue
+		}
+		seen[item] = struct{}{}
+		out = append(out, item)
+	}
+	return out
+}
+
+func policyHash(domains []string, methods []string, cidrs []string) string {
+	d := normalized(domains)
+	m := normalized(methods)
+	c := normalized(cidrs)
+	payload := strings.Join([]string{
+		"domains=" + strings.Join(d, ","),
+		"methods=" + strings.Join(m, ","),
+		"cidrs=" + strings.Join(c, ","),
+	}, ";")
+	sum := sha256.Sum256([]byte(payload))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func normalized(values []string) []string {
+	out := []string{}
+	seen := make(map[string]struct{})
+	for _, value := range values {
+		item := strings.ToLower(strings.TrimSpace(value))
+		if item == "" {
+			continue
+		}
+		if _, ok := seen[item]; ok {
+			continue
+		}
+		seen[item] = struct{}{}
+		out = append(out, item)
+	}
+	sort.Strings(out)
+	return out
 }

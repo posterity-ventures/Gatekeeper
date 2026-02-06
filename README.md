@@ -107,6 +107,12 @@ constraints. Enforcement does not rely on prompt instructions.
 - CI lanes:
   - `ci-fast` (`scripts/ci_fast.sh`) for fast merge confidence.
   - `ci-e2e` (`scripts/ci_e2e.sh`) for deeper integration coverage.
+- Tamper-evident audit verification:
+  - `scripts/verify_audit_chain.sh /var/log/gatekeeper/audit.jsonl`
+  - `scripts/test_verify_audit_chain.sh`
+- `net.fetch` fail-closed drift checks:
+  - `scripts/test_net_fetch_policy.sh`
+  - `scripts/test_egress_drift_failclosed.sh`
 - Preview release policy:
   - Tag format: `preview/v*`
   - Build script: `scripts/release_preview.sh`
@@ -163,10 +169,12 @@ scripts/test_gatekeeper_bootstrap.sh
 scripts/test_gatekeeper_doctor.sh
 scripts/test_openclaw_security.sh
 scripts/test_preview_sdk_install.sh
+scripts/test_verify_audit_chain.sh
+scripts/test_net_fetch_policy.sh
+scripts/test_egress_drift_failclosed.sh
 ```
 
 ## Contributing And Roadmap
 
-- Current milestone status and rollout notes: `STATUS.md`
 - Architecture details and constraints: `docs/ARCHITECTURE.md`
 - Open issues and feature requests: `https://github.com/posterity-ventures/Gatekeeper/issues`

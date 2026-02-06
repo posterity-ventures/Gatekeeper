@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,37 +40,40 @@ const (
 	reasonFsWritePayloadTooLarge = "fs_write_payload_too_large"
 	reasonRateLimited            = "rate_limited"
 	reasonInvalidApprovalMode    = "invalid_approval_mode"
+	reasonCapabilityEscalation   = "capability_escalation"
 )
 
 type Config struct {
-	Addr               string
-	RulepackDir        string
-	PubKeyPath         string
-	AuditPath          string
-	RunnerURL          string
-	RunnerSecret       string
-	EgressURL          string
-	EgressSecret       string
-	EgressTimeout      time.Duration
-	EgressMaxResponse  int
-	EgressMaxBodyBytes int
-	Env                string
-	MaxRequestBytes    int64
-	MaxFsWriteBytes    int
-	RateLimitRPS       float64
-	RateLimitBurst     int
-	UnsafeDevMode      bool
+	Addr                  string
+	RulepackDir           string
+	PubKeyPath            string
+	AuditPath             string
+	RunnerURL             string
+	RunnerSecret          string
+	EgressURL             string
+	EgressSecret          string
+	EgressTimeout         time.Duration
+	EgressMaxResponse     int
+	EgressMaxBodyBytes    int
+	ApprovalSigningSecret string
+	Env                   string
+	MaxRequestBytes       int64
+	MaxFsWriteBytes       int
+	RateLimitRPS          float64
+	RateLimitBurst        int
+	UnsafeDevMode         bool
 }
 
 type Server struct {
-	cfg       Config
-	approvals *approvals.Store
-	tokens    *tokens.Store
-	runner    *runner.Client
-	egress    *egress.Client
-	audit     *audit.Logger
-	events    *events.Hub
-	metrics   *metrics.Metrics
+	cfg            Config
+	approvals      *approvals.Store
+	tokens         *tokens.Store
+	runner         *runner.Client
+	egress         *egress.Client
+	audit          *audit.Logger
+	approvalSigner *approvals.Signer
+	events         *events.Hub
+	metrics        *metrics.Metrics
 
 	policyMu    sync.RWMutex
 	engine      *policy.Engine
@@ -106,17 +112,18 @@ func main() {
 	metrics := metrics.New(reg)
 
 	server := &Server{
-		cfg:         cfg,
-		approvals:   approvals.NewStore(),
-		tokens:      tokens.NewStore(),
-		runner:      runner.NewClient(cfg.RunnerURL, cfg.RunnerSecret),
-		egress:      egress.NewClient(cfg.EgressURL, cfg.EgressSecret, cfg.EgressTimeout, cfg.EgressMaxResponse),
-		audit:       auditLogger,
-		events:      events.NewHub(),
-		metrics:     metrics,
-		engine:      engine,
-		meta:        loadResult.Metadata,
-		rateLimiter: ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst),
+		cfg:            cfg,
+		approvals:      approvals.NewStore(),
+		tokens:         tokens.NewStore(),
+		runner:         runner.NewClient(cfg.RunnerURL, cfg.RunnerSecret),
+		egress:         egress.NewClient(cfg.EgressURL, cfg.EgressSecret, cfg.EgressTimeout, cfg.EgressMaxResponse),
+		audit:          auditLogger,
+		approvalSigner: approvals.NewSigner(cfg.ApprovalSigningSecret),
+		events:         events.NewHub(),
+		metrics:        metrics,
+		engine:         engine,
+		meta:           loadResult.Metadata,
+		rateLimiter:    ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst),
 	}
 	server.emit("ruleset_loaded", map[string]any{"metadata": loadResult.Metadata})
 
@@ -141,23 +148,24 @@ func main() {
 
 func loadConfig() Config {
 	return Config{
-		Addr:               envOr("GK_ADDR", ":8080"),
-		RulepackDir:        envOr("GK_RULEPACK_DIR", "/app/rulepacks/default"),
-		PubKeyPath:         envOr("GK_PUBKEY_PATH", "/app/rulepacks/dev-pubkey/public.pem"),
-		AuditPath:          envOr("GK_AUDIT_PATH", "/var/log/gatekeeper/audit.jsonl"),
-		RunnerURL:          envOr("GK_RUNNER_URL", "http://sandbox-runner:7070"),
-		RunnerSecret:       envOr("GK_RUNNER_SHARED_SECRET", ""),
-		EgressURL:          envOr("GK_EGRESS_URL", "http://egress-proxy:7080"),
-		EgressSecret:       envOr("GK_EGRESS_SHARED_SECRET", ""),
-		EgressTimeout:      envDurationOr("GK_EGRESS_TIMEOUT", 10*time.Second),
-		EgressMaxResponse:  envIntOr("GK_EGRESS_MAX_RESPONSE_BYTES", 1024*1024),
-		EgressMaxBodyBytes: envIntOr("GK_EGRESS_MAX_BODY_BYTES", 64*1024),
-		Env:                envOr("GK_ENV", "dev"),
-		MaxRequestBytes:    envInt64Or("GK_MAX_REQUEST_BYTES", 256*1024),
-		MaxFsWriteBytes:    envIntOr("GK_MAX_FS_WRITE_BYTES", 64*1024),
-		RateLimitRPS:       envFloatOr("GK_RL_RPS", 5.0),
-		RateLimitBurst:     envIntOr("GK_RL_BURST", 20),
-		UnsafeDevMode:      envOr("GK_UNSAFE_DEV_MODE", "") == "1",
+		Addr:                  envOr("GK_ADDR", ":8080"),
+		RulepackDir:           envOr("GK_RULEPACK_DIR", "/app/rulepacks/default"),
+		PubKeyPath:            envOr("GK_PUBKEY_PATH", "/app/rulepacks/dev-pubkey/public.pem"),
+		AuditPath:             envOr("GK_AUDIT_PATH", "/var/log/gatekeeper/audit.jsonl"),
+		RunnerURL:             envOr("GK_RUNNER_URL", "http://sandbox-runner:7070"),
+		RunnerSecret:          envOr("GK_RUNNER_SHARED_SECRET", ""),
+		EgressURL:             envOr("GK_EGRESS_URL", "http://egress-proxy:7080"),
+		EgressSecret:          envOr("GK_EGRESS_SHARED_SECRET", ""),
+		EgressTimeout:         envDurationOr("GK_EGRESS_TIMEOUT", 10*time.Second),
+		EgressMaxResponse:     envIntOr("GK_EGRESS_MAX_RESPONSE_BYTES", 1024*1024),
+		EgressMaxBodyBytes:    envIntOr("GK_EGRESS_MAX_BODY_BYTES", 64*1024),
+		ApprovalSigningSecret: envOr("GK_APPROVAL_SIGNING_SECRET", envOr("GK_RUNNER_SHARED_SECRET", "")),
+		Env:                   envOr("GK_ENV", "dev"),
+		MaxRequestBytes:       envInt64Or("GK_MAX_REQUEST_BYTES", 256*1024),
+		MaxFsWriteBytes:       envIntOr("GK_MAX_FS_WRITE_BYTES", 64*1024),
+		RateLimitRPS:          envFloatOr("GK_RL_RPS", 5.0),
+		RateLimitBurst:        envIntOr("GK_RL_BURST", 20),
+		UnsafeDevMode:         envOr("GK_UNSAFE_DEV_MODE", "") == "1",
 	}
 }
 
@@ -322,17 +330,19 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		})
 	case "ASK":
 		approval := s.approvals.Create(action, actionHash, result.Risk, result.Reason, result.RuleHits)
+		approvalArtifact := s.signApprovalArtifact(approval, "", "", "")
 		s.emit("approval_requested", map[string]any{
 			"approval_id": approval.ID,
 			"action_hash": actionHash,
 		})
 		writeJSON(w, map[string]any{
-			"decision":    decision,
-			"risk":        result.Risk,
-			"reason":      result.Reason,
-			"rule_hits":   result.RuleHits,
-			"action_hash": actionHash,
-			"approval_id": approval.ID,
+			"decision":          decision,
+			"risk":              result.Risk,
+			"reason":            result.Reason,
+			"rule_hits":         result.RuleHits,
+			"action_hash":       actionHash,
+			"approval_id":       approval.ID,
+			"approval_artifact": approvalArtifact,
 		})
 	default:
 		writeJSON(w, map[string]any{
@@ -355,10 +365,11 @@ func (s *Server) handlePendingApprovals(w http.ResponseWriter, r *http.Request) 
 }
 
 type ApproveRequest struct {
-	Mode       string       `json:"mode"`
-	TTLSeconds int          `json:"ttl_seconds"`
-	Uses       int          `json:"uses"`
-	Scope      *model.Scope `json:"scope,omitempty"`
+	Mode             string       `json:"mode"`
+	TTLSeconds       int          `json:"ttl_seconds"`
+	Uses             int          `json:"uses"`
+	Scope            *model.Scope `json:"scope,omitempty"`
+	ApprovalArtifact string       `json:"approval_artifact,omitempty"`
 }
 
 func normalizeApprovalMode(mode string) string {
@@ -456,7 +467,33 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request, approvalI
 		http.Error(w, "approval not pending", http.StatusNotFound)
 		return
 	}
+	var verifiedClaims *approvals.ArtifactClaims
+	if strings.TrimSpace(req.ApprovalArtifact) != "" {
+		claims, reason, valid := s.approvalSigner.VerifyAndConsume(strings.TrimSpace(req.ApprovalArtifact), time.Now().UTC())
+		if !valid {
+			writeJSONError(w, http.StatusBadRequest, reason)
+			return
+		}
+		if claims.ApprovalID != approval.ID || claims.ActionHash != approval.ActionHash {
+			writeJSONError(w, http.StatusBadRequest, approvals.ReasonApprovalArtifactInvalid)
+			return
+		}
+		if claims.SessionID != "" && claims.SessionID != approval.Action.SessionID {
+			writeJSONError(w, http.StatusBadRequest, approvals.ReasonApprovalArtifactInvalid)
+			return
+		}
+		if claims.AgentID != "" && claims.AgentID != approval.Action.AgentID {
+			writeJSONError(w, http.StatusBadRequest, approvals.ReasonApprovalArtifactInvalid)
+			return
+		}
+		if claims.Mode != "" && claims.Mode != approvalMode {
+			writeJSONError(w, http.StatusBadRequest, approvals.ReasonApprovalArtifactInvalid)
+			return
+		}
+		verifiedClaims = &claims
+	}
 
+	parentScopeHash := ""
 	token := model.Token{
 		SessionID:     approval.Action.SessionID,
 		AgentID:       approval.Action.AgentID,
@@ -467,12 +504,36 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request, approvalI
 	}
 	if approvalMode == model.ApprovalModeOneShotRunNow {
 		token.ActionHash = approval.ActionHash
+		if verifiedClaims != nil && verifiedClaims.ScopeHash != "" {
+			writeJSONError(w, http.StatusBadRequest, approvals.ReasonApprovalArtifactInvalid)
+			return
+		}
 	} else {
 		if req.Scope == nil {
 			http.Error(w, "scope required for scoped approval", http.StatusBadRequest)
 			return
 		}
+		envelopeScope, ok := approvalEnvelopeScope(approval.Action)
+		if !ok {
+			writeJSONError(w, http.StatusBadRequest, reasonCapabilityEscalation)
+			return
+		}
+		if !tokens.ScopeWithinEnvelope(*req.Scope, envelopeScope) {
+			writeJSONError(w, http.StatusBadRequest, reasonCapabilityEscalation)
+			return
+		}
 		token.Scope = req.Scope
+		parentScopeHash = tokens.ScopeHash(envelopeScope)
+		if verifiedClaims != nil {
+			if verifiedClaims.ScopeHash != "" && verifiedClaims.ScopeHash != scopeHashOrEmpty(req.Scope) {
+				writeJSONError(w, http.StatusBadRequest, approvals.ReasonApprovalArtifactInvalid)
+				return
+			}
+			if verifiedClaims.ParentScopeHash != "" && verifiedClaims.ParentScopeHash != parentScopeHash {
+				writeJSONError(w, http.StatusBadRequest, approvals.ReasonApprovalArtifactInvalid)
+				return
+			}
+		}
 		if approval.Action.Tool == "net.fetch" {
 			if ok, reason := validateNetFetchScope(*req.Scope, s.getEngine().Config.Allow.NetFetch.Domains, s.getEngine().Config.Allow.NetFetch.Methods); !ok {
 				writeJSONError(w, http.StatusBadRequest, reason)
@@ -480,6 +541,7 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request, approvalI
 			}
 		}
 	}
+	token.ParentScopeHash = parentScopeHash
 	token = s.tokens.Issue(token)
 	s.updateActiveTokensGauge()
 
@@ -542,6 +604,7 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request, approvalI
 		"token_consumed":       tokenConsumed,
 		"token_id":             token.TokenID,
 		"token":                token,
+		"approval_artifact":    s.signApprovalArtifact(approval, approvalMode, scopeHashOrEmpty(req.Scope), parentScopeHash),
 	}
 	if executedOnApproval {
 		resp["result"] = execResult
@@ -756,8 +819,21 @@ func (s *Server) executeAction(action model.Action, allowedArgv0 []string, scope
 		return result, false, nil
 	case "net.fetch":
 		start := time.Now()
-		resp, err := s.egress.Fetch(action, scope)
+		allow := s.getEngine().Config.Allow.NetFetch
+		guard := egress.PolicyGuard{
+			Domains:    allow.Domains,
+			Methods:    allow.Methods,
+			CIDRs:      allow.CIDRs,
+			PolicyHash: netFetchPolicyHash(allow.Domains, allow.Methods, allow.CIDRs),
+		}
+		resp, err := s.egress.Fetch(action, scope, guard)
 		if err != nil {
+			var eerr *egress.Error
+			if errors.As(err, &eerr) {
+				return map[string]any{
+					"error": eerr.Message,
+				}, false, err
+			}
 			return map[string]any{
 				"error": err.Error(),
 			}, false, err
@@ -824,6 +900,73 @@ func (s *Server) getEngine() *policy.Engine {
 	s.policyMu.RLock()
 	defer s.policyMu.RUnlock()
 	return s.engine
+}
+
+func (s *Server) signApprovalArtifact(approval model.Approval, mode string, scopeHash string, parentScopeHash string) string {
+	if s.approvalSigner == nil {
+		return ""
+	}
+	claims := approvals.ArtifactClaims{
+		ApprovalID:      approval.ID,
+		ActionHash:      approval.ActionHash,
+		Mode:            mode,
+		ScopeHash:       scopeHash,
+		SessionID:       approval.Action.SessionID,
+		AgentID:         approval.Action.AgentID,
+		ParentScopeHash: parentScopeHash,
+		IssuedAt:        time.Now().UTC(),
+		ExpiresAt:       time.Now().UTC().Add(10 * time.Minute),
+	}
+	token, err := s.approvalSigner.Sign(claims)
+	if err != nil {
+		return ""
+	}
+	return token
+}
+
+func scopeHashOrEmpty(scope *model.Scope) string {
+	if scope == nil {
+		return ""
+	}
+	return tokens.ScopeHash(*scope)
+}
+
+func approvalEnvelopeScope(action model.Action) (model.Scope, bool) {
+	switch action.Tool {
+	case "shell.exec":
+		if len(action.Argv) == 0 {
+			return model.Scope{}, false
+		}
+		return model.Scope{
+			Tool:         "shell.exec",
+			CmdAllowlist: []string{action.Argv[0]},
+		}, true
+	case "fs.read", "fs.write", "fs.delete":
+		path := strings.TrimSpace(action.Path)
+		if path == "" {
+			return model.Scope{}, false
+		}
+		return model.Scope{
+			Tool:  action.Tool,
+			Paths: []string{path},
+		}, true
+	case "net.fetch":
+		parsed, err := url.Parse(strings.TrimSpace(action.URL))
+		if err != nil || parsed.Hostname() == "" {
+			return model.Scope{}, false
+		}
+		method := strings.ToUpper(strings.TrimSpace(action.Method))
+		if method == "" {
+			method = "GET"
+		}
+		return model.Scope{
+			Tool:    "net.fetch",
+			Domains: []string{strings.ToLower(parsed.Hostname())},
+			Methods: []string{method},
+		}, true
+	default:
+		return model.Scope{}, false
+	}
 }
 
 func validateAction(action model.Action) error {
@@ -945,6 +1088,37 @@ func toolLabel(tool string) string {
 	default:
 		return "other"
 	}
+}
+
+func netFetchPolicyHash(domains []string, methods []string, cidrs []string) string {
+	d := normalizedList(domains)
+	m := normalizedList(methods)
+	c := normalizedList(cidrs)
+	payload := strings.Join([]string{
+		"domains=" + strings.Join(d, ","),
+		"methods=" + strings.Join(m, ","),
+		"cidrs=" + strings.Join(c, ","),
+	}, ";")
+	sum := sha256.Sum256([]byte(payload))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func normalizedList(values []string) []string {
+	out := []string{}
+	seen := make(map[string]struct{})
+	for _, value := range values {
+		trimmed := strings.ToLower(strings.TrimSpace(value))
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; ok {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func tokenFromRequest(r *http.Request) string {

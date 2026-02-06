@@ -19,6 +19,7 @@ allow:
       - mcp-server
     methods:
       - GET
+    cidrs: []
 
 blocked:
   sensitive_paths:

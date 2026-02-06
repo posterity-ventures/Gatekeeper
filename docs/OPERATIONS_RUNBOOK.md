@@ -152,3 +152,39 @@ Remediation:
 ```bash
 scripts/branch_protection_profile.sh --apply --profile solo --repo posterity-ventures/Gatekeeper
 ```
+
+### Symptom: Audit chain verification fails
+
+Command:
+
+```bash
+scripts/verify_audit_chain.sh /var/log/gatekeeper/audit.jsonl
+```
+
+Expected output:
+
+- JSON containing `entries`, `chain_id`, and `last_hash`
+
+Remediation:
+
+- treat failure as potential tamper/corruption until proven otherwise
+- collect file copy and rerun verifier on copy
+- inspect recent writes from Gatekeeper service logs
+
+### Symptom: `net.fetch` approvals still fail with 503
+
+Command:
+
+```bash
+scripts/test_egress_drift_failclosed.sh
+```
+
+Expected output:
+
+- `egress drift fail-closed test complete.`
+
+Remediation:
+
+- align API policy allowlist and egress-proxy allowlist (`GK_EGRESS_ALLOWED_*`)
+- restart stack after policy or env updates
+- rerun `scripts/test_net_fetch_policy.sh`

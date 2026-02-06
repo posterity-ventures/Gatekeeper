@@ -22,4 +22,7 @@ scripts/test_gatekeeper_bootstrap.sh
 echo "[ci-fast] scripts/test_preview_sdk_install.sh"
 scripts/test_preview_sdk_install.sh
 
+echo "[ci-fast] scripts/test_verify_audit_chain.sh"
+scripts/test_verify_audit_chain.sh
+
 echo "[ci-fast] PASS"

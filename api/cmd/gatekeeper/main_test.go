@@ -37,16 +37,17 @@ func newTestServer(t *testing.T, cfg Config) *Server {
 	metrics := metrics.New(reg)
 	engine := &policy.Engine{Config: policy.PolicyConfig{}}
 	return &Server{
-		cfg:         cfg,
-		approvals:   approvals.NewStore(),
-		tokens:      tokens.NewStore(),
-		runner:      runner.NewClient("http://example", cfg.RunnerSecret),
-		audit:       auditLogger,
-		events:      events.NewHub(),
-		metrics:     metrics,
-		engine:      engine,
-		meta:        policy.RulepackMetadata{Version: "test", Channel: "dev"},
-		rateLimiter: ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst),
+		cfg:            cfg,
+		approvals:      approvals.NewStore(),
+		tokens:         tokens.NewStore(),
+		runner:         runner.NewClient("http://example", cfg.RunnerSecret),
+		audit:          auditLogger,
+		approvalSigner: approvals.NewSigner("test-approval-secret"),
+		events:         events.NewHub(),
+		metrics:        metrics,
+		engine:         engine,
+		meta:           policy.RulepackMetadata{Version: "test", Channel: "dev"},
+		rateLimiter:    ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst),
 	}
 }
 
@@ -433,7 +434,7 @@ func TestScopedApprovalDoesNotConsumeToken(t *testing.T) {
 		"uses":        1,
 		"scope": map[string]any{
 			"tool":  "fs.write",
-			"paths": []string{"/workspace/**"},
+			"paths": []string{"/workspace/hello.txt"},
 		},
 	}
 	approveBody, _ := json.Marshal(approvePayload)
@@ -535,7 +536,7 @@ func TestApprovalModeBackwardsCompat(t *testing.T) {
 		"uses":        1,
 		"scope": map[string]any{
 			"tool":  "fs.write",
-			"paths": []string{"/workspace/**"},
+			"paths": []string{"/workspace/hello.txt"},
 		},
 	})
 	req = httptest.NewRequest(http.MethodPost, "/v1/approvals/"+approval2.ID+"/approve", bytes.NewBuffer(body))
@@ -654,7 +655,7 @@ func TestHandleApproveNetFetchScopeValidation(t *testing.T) {
 				"domains": []string{"denied.example"},
 				"methods": []string{"GET"},
 			},
-			wantReason: "net_fetch_scope_domain_not_allowed",
+			wantReason: reasonCapabilityEscalation,
 		},
 		{
 			name: "method mismatch",
@@ -663,7 +664,7 @@ func TestHandleApproveNetFetchScopeValidation(t *testing.T) {
 				"domains": []string{"mcp-server"},
 				"methods": []string{"POST"},
 			},
-			wantReason: "net_fetch_scope_method_not_allowed",
+			wantReason: reasonCapabilityEscalation,
 		},
 		{
 			name: "invalid limits",
@@ -709,6 +710,48 @@ func TestHandleApproveNetFetchScopeValidation(t *testing.T) {
 				t.Fatalf("expected reason %q, got %q", tt.wantReason, resp["reason"])
 			}
 		})
+	}
+}
+
+func TestHandleApproveRejectsCapabilityEscalation(t *testing.T) {
+	cfg := Config{
+		MaxRequestBytes: 256 * 1024,
+		MaxFsWriteBytes: 64 * 1024,
+		RateLimitRPS:    100,
+		RateLimitBurst:  100,
+	}
+	s := newTestServer(t, cfg)
+
+	action := model.Action{
+		Tool:      "fs.write",
+		Path:      "/workspace/allowed.txt",
+		SessionID: "s1",
+		AgentID:   "a1",
+	}
+	hash, _ := model.ActionHash(action)
+	approval := s.approvals.Create(action, hash, "DISRUPTIVE", "fs_write_requires_approval", []string{"fs_write_requires_approval"})
+
+	body, _ := json.Marshal(map[string]any{
+		"mode":        model.ApprovalModeScopedGrantOnly,
+		"ttl_seconds": 120,
+		"uses":        1,
+		"scope": map[string]any{
+			"tool":  "fs.write",
+			"paths": []string{"/workspace/**"},
+		},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/v1/approvals/"+approval.ID+"/approve", bytes.NewBuffer(body))
+	rr := httptest.NewRecorder()
+	s.handleApprove(rr, req, approval.ID)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rr.Code)
+	}
+	var resp map[string]string
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if resp["reason"] != reasonCapabilityEscalation {
+		t.Fatalf("expected reason %q, got %q", reasonCapabilityEscalation, resp["reason"])
 	}
 }
 

@@ -18,6 +18,7 @@ type PolicyConfig struct {
 		NetFetch struct {
 			Domains []string `yaml:"domains"`
 			Methods []string `yaml:"methods"`
+			CIDRs   []string `yaml:"cidrs"`
 		} `yaml:"net_fetch"`
 	} `yaml:"allow"`
 	Blocked struct {

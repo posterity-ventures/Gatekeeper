@@ -22,6 +22,13 @@ type Client struct {
 	maxResponseBytes int
 }
 
+type PolicyGuard struct {
+	Domains    []string
+	Methods    []string
+	CIDRs      []string
+	PolicyHash string
+}
+
 type Error struct {
 	StatusCode int
 	Message    string
@@ -38,6 +45,10 @@ type FetchRequest struct {
 	BodyB64          string            `json:"body_b64,omitempty"`
 	MaxResponseBytes int               `json:"max_response_bytes,omitempty"`
 	TimeoutMs        int               `json:"timeout_ms,omitempty"`
+	AllowedDomains   []string          `json:"allowed_domains,omitempty"`
+	AllowedMethods   []string          `json:"allowed_methods,omitempty"`
+	AllowedCIDRs     []string          `json:"allowed_cidrs,omitempty"`
+	PolicyHash       string            `json:"policy_hash,omitempty"`
 }
 
 type FetchResponse struct {
@@ -61,12 +72,27 @@ func NewClient(baseURL, secret string, timeout time.Duration, maxResponseBytes i
 	}
 }
 
-func (c *Client) Fetch(action model.Action, scope *model.Scope) (*FetchResponse, error) {
+func (c *Client) Fetch(action model.Action, scope *model.Scope, guard PolicyGuard) (*FetchResponse, error) {
 	maxResp := c.maxResponseBytes
+	domains := normalizeFolded(guard.Domains)
+	methods := normalizeFolded(guard.Methods)
+	cidrs := dedupeNonEmpty(guard.CIDRs)
 	if scope != nil && scope.MaxResponseBytes > 0 {
 		if maxResp == 0 || scope.MaxResponseBytes < maxResp {
 			maxResp = scope.MaxResponseBytes
 		}
+		if len(scope.Domains) > 0 {
+			domains = intersectFolded(domains, scope.Domains)
+		}
+		if len(scope.Methods) > 0 {
+			methods = intersectFolded(methods, scope.Methods)
+		}
+		if len(scope.Methods) == 0 || len(scope.Domains) == 0 {
+			return nil, &Error{StatusCode: http.StatusForbidden, Message: "egress_denied"}
+		}
+	}
+	if len(domains) == 0 || len(methods) == 0 {
+		return nil, &Error{StatusCode: http.StatusForbidden, Message: "egress_denied"}
 	}
 	reqBody := FetchRequest{
 		URL:              strings.TrimSpace(action.URL),
@@ -75,6 +101,10 @@ func (c *Client) Fetch(action model.Action, scope *model.Scope) (*FetchResponse,
 		BodyB64:          strings.TrimSpace(action.BodyB64),
 		MaxResponseBytes: maxResp,
 		TimeoutMs:        int(c.http.Timeout.Milliseconds()),
+		AllowedDomains:   domains,
+		AllowedMethods:   methods,
+		AllowedCIDRs:     cidrs,
+		PolicyHash:       strings.TrimSpace(guard.PolicyHash),
 	}
 	resp := &FetchResponse{}
 	if err := c.postJSON(context.Background(), "/v1/fetch", reqBody, resp); err != nil {
@@ -84,6 +114,61 @@ func (c *Client) Fetch(action model.Action, scope *model.Scope) (*FetchResponse,
 		return nil, &Error{StatusCode: http.StatusBadGateway, Message: resp.Error}
 	}
 	return resp, nil
+}
+
+func normalizeFolded(values []string) []string {
+	out := make([]string, 0, len(values))
+	seen := make(map[string]struct{})
+	for _, value := range values {
+		trimmed := strings.ToLower(strings.TrimSpace(value))
+		if trimmed == "" {
+			continue
+		}
+		if _, exists := seen[trimmed]; exists {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	return out
+}
+
+func dedupeNonEmpty(values []string) []string {
+	out := make([]string, 0, len(values))
+	seen := make(map[string]struct{})
+	for _, value := range values {
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			continue
+		}
+		if _, exists := seen[trimmed]; exists {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	return out
+}
+
+func intersectFolded(left []string, right []string) []string {
+	if len(left) == 0 || len(right) == 0 {
+		return nil
+	}
+	set := make(map[string]struct{}, len(left))
+	for _, value := range left {
+		set[strings.ToLower(strings.TrimSpace(value))] = struct{}{}
+	}
+	out := []string{}
+	for _, value := range right {
+		needle := strings.ToLower(strings.TrimSpace(value))
+		if needle == "" {
+			continue
+		}
+		if _, ok := set[needle]; ok {
+			out = append(out, needle)
+		}
+	}
+	return normalizeFolded(out)
 }
 
 func filterHeaders(headers map[string]string) map[string]string {
