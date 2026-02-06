@@ -176,6 +176,5 @@ scripts/test_egress_drift_failclosed.sh
 
 ## Contributing And Roadmap
 
-- Current milestone status and rollout notes: `STATUS.md`
 - Architecture details and constraints: `docs/ARCHITECTURE.md`
 - Open issues and feature requests: `https://github.com/posterity-ventures/Gatekeeper/issues`
