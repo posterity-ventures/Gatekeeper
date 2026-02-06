@@ -1,4 +1,4 @@
-# Gatekeeper Security Posture (PR4)
+# Gatekeeper Security Posture (PR6)
 
 ## Runner Authentication Scope
 
@@ -9,11 +9,13 @@
 
 - `GK_ENV=dev`: default secret is allowed, but logs a warning.
 - `GK_ENV!=dev`: services refuse to start if `GK_RUNNER_SHARED_SECRET` is missing or `dev-secret-change-me`.
+- `GK_ENV!=dev`: services refuse to start if `GK_EGRESS_SHARED_SECRET` is missing or `dev-secret-change-me`.
 
 ## Approval Modes
 
 - Scoped grants (`scoped_grant_only`) mint capability tokens and never execute actions on approval.
 - One-shot approvals (`one_shot_run_now`) execute immediately and consume the token.
+- `net.fetch` is disruptive and requires approval-compatible policy flow (`ASK` + token).
 
 ## Rotate Dev Secret
 

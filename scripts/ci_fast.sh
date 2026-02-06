@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "${ROOT_DIR}"
+
+echo "[ci-fast] go test ./..."
+go test ./...
+
+echo "[ci-fast] node --test sdk/js/index.test.js"
+node --test sdk/js/index.test.js
+
+echo "[ci-fast] scripts/test_sdk_js_packaging.sh"
+scripts/test_sdk_js_packaging.sh
+
+echo "[ci-fast] scripts/test_branch_protection_policy.sh"
+scripts/test_branch_protection_policy.sh
+
+echo "[ci-fast] PASS"

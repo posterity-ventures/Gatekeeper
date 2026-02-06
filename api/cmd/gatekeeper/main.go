@@ -126,6 +126,7 @@ func main() {
 	mux.HandleFunc("/v1/approvals/", server.handleApprovalDecision)
 	mux.HandleFunc("/v1/tokens/validate", server.handleTokenValidate)
 	mux.HandleFunc("/v1/tokens/active", server.handleTokensActive)
+	mux.HandleFunc("/v1/workspace/files", server.handleWorkspaceFiles)
 	mux.HandleFunc("/v1/rulesets", server.handleRulesets)
 	mux.HandleFunc("/v1/rulesets/reload", server.handleRulesetsReload)
 	mux.HandleFunc("/v1/events", server.handleEvents)
@@ -835,9 +836,6 @@ func validateAction(action model.Action) error {
 		if action.Path == "" {
 			return errors.New("path required")
 		}
-		if action.Tool == "fs.write" && action.DataB64 == "" {
-			return errors.New("data_b64 required for fs.write")
-		}
 	case "net.fetch":
 		if strings.TrimSpace(action.URL) == "" {
 			return errors.New("url required")
@@ -1040,7 +1038,7 @@ func withCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-GK-Token")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return

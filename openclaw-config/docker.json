@@ -1,0 +1,31 @@
+{
+  "plugins": {
+    "load": {
+      "paths": [
+        "/app/openclaw-plugin"
+      ]
+    },
+    "entries": {
+      "openclaw-plugin": {
+        "enabled": true,
+        "config": {
+          "mcpUrl": "http://mcp-server:8081/mcp",
+          "workspaceRoot": "/workspace",
+          "workspaceMount": "/workspace",
+          "approvalTimeoutSeconds": "60"
+        }
+      }
+    }
+  },
+  "tools": {
+    "deny": [
+      "group:openclaw"
+    ],
+    "allow": [
+      "gk.shell.exec",
+      "gk.fs.read",
+      "gk.fs.write",
+      "gk.net.fetch"
+    ]
+  }
+}

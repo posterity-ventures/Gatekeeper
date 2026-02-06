@@ -34,6 +34,15 @@ Environment variables:
 
 The demo rulepack in `rulepacks/demo-egress` allows **GET** to `example.com` only.
 
+## Default rulepack note (PR6)
+
+The default rulepack now includes an explicit `net.fetch` allowlist:
+- Domains: `example.com`, `mcp-server`
+- Methods: `GET`
+
+`mcp-server` is included to support deterministic integration coverage of the
+approved execution path while still relying on egress SSRF controls.
+
 Run the demo script:
 
 ```

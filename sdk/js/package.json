@@ -1,0 +1,26 @@
+{
+  "name": "@gatekeeper/sdk-js",
+  "version": "0.1.0",
+  "private": false,
+  "description": "Lightweight JS client for Gatekeeper MCP HTTP JSON-RPC",
+  "license": "MIT",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js"
+  },
+  "files": [
+    "index.js",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "test": "npm run test:unit",
+    "test:unit": "node --test index.test.js",
+    "test:integration": "node --test integration.test.js",
+    "pack:dry-run": "npm pack --dry-run --json"
+  }
+}

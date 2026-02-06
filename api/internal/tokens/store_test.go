@@ -158,4 +158,32 @@ func TestScopedTokenNetFetch(t *testing.T) {
 	if ok {
 		t.Fatalf("expected non-allowlisted domain to fail scope")
 	}
+
+	ok, _, _ = store.Validate(token.TokenID, model.Action{
+		Tool:   "net.fetch",
+		URL:    "https://example.com",
+		Method: "POST",
+	})
+	if ok {
+		t.Fatalf("expected non-allowlisted method to fail scope")
+	}
+
+	ok, _, _ = store.Validate(token.TokenID, model.Action{
+		Tool:    "net.fetch",
+		URL:     "https://example.com",
+		Method:  "GET",
+		BodyB64: "not-base64",
+	})
+	if ok {
+		t.Fatalf("expected invalid base64 body to fail scope")
+	}
+
+	ok, _, _ = store.Validate(token.TokenID, model.Action{
+		Tool:   "net.fetch",
+		URL:    "https://EXAMPLE.com:443/path",
+		Method: "get",
+	})
+	if !ok {
+		t.Fatalf("expected case-insensitive host/method and explicit port to match scope")
+	}
 }

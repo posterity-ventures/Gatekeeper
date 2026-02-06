@@ -1,78 +1,75 @@
-# Gatekeeper MCP Proxy (PR5)
+# Gatekeeper MCP Proxy (PR6)
 
-This document describes the PR5 MCP proxy: a small HTTP JSON-RPC service (`mcp-server`) that exposes a minimal tool surface to agents and forwards tool calls to Gatekeeper. The proxy is a protocol adapter and does not execute anything itself.
+This document describes the PR6 MCP proxy: an HTTP JSON-RPC service (`mcp-server`) that exposes a minimal, policy-shaped tool surface and forwards tool calls to Gatekeeper.
 
 Gatekeeper remains the source of truth for policy decisions and enforcement. The sandbox runner remains the execution backstop.
 
-PR5 intentionally keeps scope tight. It supports HTTP JSON-RPC only (no stdio transport), has no MCP-level authentication, uses polling for approvals (no SSE client), and does not implement `net.fetch`.
+PR6 scope:
+- Transport: HTTP JSON-RPC only (`POST /mcp`)
+- MCP auth: out of scope
+- SSE client: out of scope (use polling via `approvals/wait`)
+- `net.fetch`: in scope, enforced by Gatekeeper policy and scoped approval tokens
+- Default rulepack allowlist: `GET` to `example.com` and `mcp-server`
 
-## What “tool-surface shaping” means
+## Tool-Surface Shaping
 
-Gatekeeper already decides whether an action is allowed, requires approval, or is denied. Tool-surface shaping is an additional UX/agent-safety layer: the agent should not even see disruptive tools unless a human has granted them for the current session via a scoped token.
+Tool-surface shaping is a UX/safety layer on top of policy enforcement.
 
-In PR5 the shaping rules are conservative:
-- Always visible (baseline SAFE tools): `fs.read` and `shell.exec` constrained to `argv0=["ls"]`.
-- Conditionally visible (DISRUPTIVE tools): `fs.write` and `fs.delete` appear only if the session has matching scoped tokens.
-- Tokens are not embedded in tool listings. A token is returned only after approval via `approvals/wait`.
+- Always visible SAFE baseline tools:
+  - `fs.read`
+  - `shell.exec` constrained to `argv0=["ls"]`
+- Conditionally visible DISRUPTIVE tools:
+  - `fs.write`
+  - `fs.delete`
+  - `net.fetch`
+  These appear only when matching scoped tokens exist for the session.
+- `token_id` is never included in `tools/list` output. Token IDs are returned only by `approvals/wait` after approval.
 
-Tool-surface shaping is not security enforcement. It reduces accidental footguns and makes agent behavior more predictable. Security enforcement happens in Gatekeeper and the runner.
+## Trust Boundaries
 
-## Architecture and trust boundaries
+- MCP proxy talks only to Gatekeeper API.
+- Gatekeeper API evaluates policy and executes through the sandbox runner when allowed.
+- Runner is isolated on internal network and requires `X-Gatekeeper-Runner-Token`.
 
-The MCP proxy talks only to the Gatekeeper API. It never talks directly to the runner. The Gatekeeper API evaluates policy, may create an approval request, and if allowed executes via the sandbox runner.
+## MCP Interface
 
-The runner is on an internal network and additionally requires a shared-secret header from the API. Even if the MCP proxy were compromised, it cannot directly execute commands in the runner.
+Single endpoint:
+- `POST /mcp` on port `8081`
 
-## MCP proxy interface
-
-The MCP proxy exposes a single HTTP endpoint: `POST /mcp` on port 8081. Payloads are JSON-RPC 2.0.
-
-It implements three methods:
-- `tools/list` lists tools available for a given `session_id` and `agent_id` after shaping.
-- `tools/call` maps a tool call into a Gatekeeper normalized action and submits it to Gatekeeper.
-- `approvals/wait` polls Gatekeeper approval state until approved, denied, or timeout; if approved it returns `token_id`.
-
-This is enough to support an end-to-end workflow where an agent can discover safe tools, attempt a disruptive action, receive an approval request, and then retry with a token once a human has approved.
-
-## MCP methods
+Methods:
+- `tools/list`
+- `tools/call`
+- `approvals/wait`
 
 ### `tools/list`
 
-Lists tools available for a `session_id` after shaping.
-
-Shaping rules:
-- Always listed: `fs.read`, `shell.exec` (argv0=["ls"])
-- Conditionally listed: `fs.write`, `fs.delete` only if scoped tokens exist for the session
-- Never listed in PR5: `net.fetch`
-- `token_id` is never returned in tool definitions
+Returns shaped tools for a session.
 
 ### `tools/call`
 
-Maps tool call requests to Gatekeeper `/v1/actions/submit`. Token handling:
-- If `token` is provided, it is passed to Gatekeeper (`X-GK-Token`).
-- If no token and decision is `ASK`, returns `approval_required`.
-- `DENY`/`BLOCKED` map to a JSON-RPC error code `-32001`.
+Maps tool calls to Gatekeeper `/v1/actions/submit`.
+
+Token handling:
+- If `token` is present, MCP forwards it as `X-GK-Token`.
+- `ASK` returns `approval_required`.
+- `DENY`/`BLOCKED` map to JSON-RPC error `-32001` (`action_denied`).
 
 ### `approvals/wait`
 
-Polls Gatekeeper approval status via `GET /v1/approvals/{id}` until:
-- approved → returns `{status:"approved", token_id:"tok_..."}`
-- denied → returns `{status:"denied"}`
-- timeout → returns `{status:"timeout"}`
+Polls `GET /v1/approvals/{id}` until:
+- `approved` -> returns `{status:"approved", token_id:"..."}`
+- `denied` -> returns `{status:"denied"}`
+- timeout -> returns `{status:"timeout"}`
 
-Polling uses exponential backoff (max ~2s). No SSE client is used in PR5.
+## Gatekeeper API Endpoints Used
 
-## Gatekeeper API endpoints used by the MCP proxy (PR5)
-
-- `POST /v1/actions/submit` to submit actions.
-- `GET /v1/tokens/active?session_id=...` to shape the tool surface (scoped tokens only).
-- `GET /v1/approvals/{id}` to implement approval polling.
+- `POST /v1/actions/submit`
+- `GET /v1/tokens/active?session_id=...`
+- `GET /v1/approvals/{id}`
 
 ## Running
 
-Start the stack:
-
-```
+```bash
 docker compose up --build
 ```
 
@@ -81,35 +78,37 @@ Endpoints:
 - Gatekeeper API: `http://localhost:8080`
 - MCP proxy: `http://localhost:8081/mcp`
 
-For a guided demo, run `scripts/demo_mcp.sh`. The demo lists tools, attempts a disruptive write (which triggers approval), prompts you to approve in the UI, waits for approval, retries the write with the token, and finally tries a blocked shell escape to show consistent denial.
+## Verification Scripts
 
-For CI-style verification, run `scripts/test_mcp_integration.sh`. This must not require interactive UI steps; it should verify baseline `tools/list` and a deterministic denied/blocked call path. Existing hardening checks should continue to pass (`scripts/redteam_runner.sh`).
+- `scripts/demo_mcp.sh` (interactive)
+- `scripts/test_mcp_integration.sh` (CI-safe)
+- `scripts/test_openclaw_netfetch_e2e.sh` (CI-safe OpenClaw path for `net.fetch`)
+- `scripts/redteam_runner.sh` (runner hardening checks)
 
-Note: scoped grants mint a token only and do not execute. For the demo, use **Grant capability (scoped)** with `uses=1`. One-shot approvals execute immediately and consume the token on approval.
+The CI-safe integration test validates both:
+- denied `net.fetch` for non-allowlisted domains
+- approved `net.fetch` flow (`ASK` -> scoped grant -> tokened execution path)
 
-## Security notes
+## Security Notes
 
-This system does not rely on “agent safety by prompt.” Enforcement happens in Gatekeeper and the runner.
+Enforcement does not rely on prompt instructions.
 
-Gatekeeper makes the decision (ALLOW / ASK / DENY/BLOCKED) and logs/audits it. Tokens can only satisfy ASK decisions; they never override DENY/BLOCKED. The runner enforces strict allowlists, escape-binary blocking, symlink-safe workspace filesystem, bounded decoding, and timeouts/output caps.
+- Policy decides `ALLOW` / `ASK` / `DENY` / `BLOCKED`.
+- Tokens only satisfy `ASK`; they never override `DENY`/`BLOCKED`.
+- Runner enforces allowlisted argv0, escape-binary block, symlink-safe FS, bounded decode, timeout and output caps.
+- Runner exec endpoints require `X-Gatekeeper-Runner-Token`.
 
-Runner exec endpoints require `X-Gatekeeper-Runner-Token`. In non-dev mode, default or missing secrets refuse startup (see `docs/SECURITY_POSTURE.md`).
+In non-dev mode, missing/default shared secrets fail startup (see `docs/SECURITY_POSTURE.md`).
 
-PR5 does not implement MCP-level authentication; it assumes a trusted deployment boundary (self-hosted dev or internal network). Adding MCP auth is a future PR.
+## Stable net.fetch reasons
 
-## Scripts
+PR6 uses stable snake_case reason enums for net.fetch-related rejections:
 
-- `scripts/demo_mcp.sh`: interactive demo with manual approval
-- `scripts/test_mcp_integration.sh`: CI-safe integration smoke test
+- Policy: `net_fetch_invalid_url`, `net_fetch_invalid_scheme`, `net_fetch_blocked_host`, `net_fetch_domain_not_allowed`, `net_fetch_method_not_allowed`
+- Scope validation on approve: `net_fetch_scope_tool_mismatch`, `net_fetch_scope_missing`, `net_fetch_scope_domain_not_allowed`, `net_fetch_scope_method_not_allowed`, `net_fetch_scope_invalid_limits`
+- Request-body limit: `net_fetch_body_too_large`
 
 ## Appendix
 
-Request/response examples are kept in a separate file to keep this document continuous:
-
+Request/response examples:
 - `docs/MCP_PROXY_EXAMPLES.jsonl`
-
-## Roadmap
-
-The next likely step is an “Anton incident suite”: a deterministic regression set of real destructive patterns (dotfiles, kubeconfig, package managers, shell escapes, credential paths) to keep policy and runner protections honest.
-
-Optional later work includes MCP stdio transport, MCP-level auth, and rulepack OTA updates.

@@ -280,6 +280,51 @@ func TestHandleApprovalGet(t *testing.T) {
 	}
 }
 
+func TestHandleWorkspaceWriteAllowsEmptyContent(t *testing.T) {
+	cfg := Config{
+		MaxRequestBytes: 256 * 1024,
+		MaxFsWriteBytes: 64 * 1024,
+		RateLimitRPS:    100,
+		RateLimitBurst:  100,
+	}
+	s := newTestServer(t, cfg)
+	s.engine = &policy.Engine{Config: policy.PolicyConfig{}}
+	s.engine.Config.Allow.FsWrite.Paths = []string{"/workspace/**"}
+	runnerSrv := newRunnerStub(t)
+	s.runner = runner.NewClient(runnerSrv.URL, cfg.RunnerSecret)
+
+	body := `{"path":"/workspace/empty.txt","content":"","session_id":"s1","agent_id":"a1"}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/workspace/files", strings.NewReader(body))
+	rr := httptest.NewRecorder()
+	s.handleWorkspaceWrite(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if resp["status"] != "approval_required" {
+		t.Fatalf("expected status approval_required, got %v", resp["status"])
+	}
+}
+
+func TestWithCORSAllowsDelete(t *testing.T) {
+	handler := withCORS(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest(http.MethodOptions, "/v1/workspace/files", nil)
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	allowMethods := rr.Header().Get("Access-Control-Allow-Methods")
+	if !strings.Contains(allowMethods, http.MethodDelete) {
+		t.Fatalf("expected DELETE in CORS methods, got %q", allowMethods)
+	}
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 for OPTIONS, got %d", rr.Code)
+	}
+}
+
 func TestHandleApproveOneShotRunNow(t *testing.T) {
 	cfg := Config{
 		MaxRequestBytes: 256 * 1024,
@@ -504,6 +549,166 @@ func TestApprovalModeBackwardsCompat(t *testing.T) {
 	}
 	if resp.ApprovalMode != model.ApprovalModeScopedGrantOnly {
 		t.Fatalf("expected approval_mode %s, got %s", model.ApprovalModeScopedGrantOnly, resp.ApprovalMode)
+	}
+}
+
+func TestValidateNetFetchScope(t *testing.T) {
+	allowedDomains := []string{"example.com", "mcp-server"}
+	allowedMethods := []string{"GET"}
+
+	tests := []struct {
+		name       string
+		scope      model.Scope
+		wantOK     bool
+		wantReason string
+	}{
+		{
+			name: "valid",
+			scope: model.Scope{
+				Tool:             "net.fetch",
+				Domains:          []string{"MCP-SERVER"},
+				Methods:          []string{"get"},
+				MaxResponseBytes: 4096,
+			},
+			wantOK: true,
+		},
+		{
+			name: "tool mismatch",
+			scope: model.Scope{
+				Tool: "fs.write",
+			},
+			wantReason: "net_fetch_scope_tool_mismatch",
+		},
+		{
+			name: "missing domains",
+			scope: model.Scope{
+				Tool:    "net.fetch",
+				Methods: []string{"GET"},
+			},
+			wantReason: "net_fetch_scope_missing",
+		},
+		{
+			name: "domain not allowed",
+			scope: model.Scope{
+				Tool:    "net.fetch",
+				Domains: []string{"denied.example"},
+				Methods: []string{"GET"},
+			},
+			wantReason: "net_fetch_scope_domain_not_allowed",
+		},
+		{
+			name: "method not allowed",
+			scope: model.Scope{
+				Tool:    "net.fetch",
+				Domains: []string{"mcp-server"},
+				Methods: []string{"POST"},
+			},
+			wantReason: "net_fetch_scope_method_not_allowed",
+		},
+		{
+			name: "invalid limits",
+			scope: model.Scope{
+				Tool:         "net.fetch",
+				Domains:      []string{"mcp-server"},
+				Methods:      []string{"GET"},
+				MaxBodyBytes: -1,
+			},
+			wantReason: "net_fetch_scope_invalid_limits",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ok, reason := validateNetFetchScope(tt.scope, allowedDomains, allowedMethods)
+			if ok != tt.wantOK {
+				t.Fatalf("expected ok=%v, got %v (reason=%s)", tt.wantOK, ok, reason)
+			}
+			if reason != tt.wantReason {
+				t.Fatalf("expected reason=%q, got %q", tt.wantReason, reason)
+			}
+		})
+	}
+}
+
+func TestHandleApproveNetFetchScopeValidation(t *testing.T) {
+	cfg := Config{
+		MaxRequestBytes: 256 * 1024,
+		MaxFsWriteBytes: 64 * 1024,
+		RateLimitRPS:    100,
+		RateLimitBurst:  100,
+	}
+	s := newTestServer(t, cfg)
+	s.engine = &policy.Engine{Config: policy.PolicyConfig{}}
+	s.engine.Config.Allow.NetFetch.Domains = []string{"example.com", "mcp-server"}
+	s.engine.Config.Allow.NetFetch.Methods = []string{"GET"}
+
+	tests := []struct {
+		name       string
+		scope      map[string]any
+		wantReason string
+	}{
+		{
+			name: "domain mismatch",
+			scope: map[string]any{
+				"tool":    "net.fetch",
+				"domains": []string{"denied.example"},
+				"methods": []string{"GET"},
+			},
+			wantReason: "net_fetch_scope_domain_not_allowed",
+		},
+		{
+			name: "method mismatch",
+			scope: map[string]any{
+				"tool":    "net.fetch",
+				"domains": []string{"mcp-server"},
+				"methods": []string{"POST"},
+			},
+			wantReason: "net_fetch_scope_method_not_allowed",
+		},
+		{
+			name: "invalid limits",
+			scope: map[string]any{
+				"tool":           "net.fetch",
+				"domains":        []string{"mcp-server"},
+				"methods":        []string{"GET"},
+				"max_body_bytes": -1,
+			},
+			wantReason: "net_fetch_scope_invalid_limits",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			action := model.Action{
+				Tool:      "net.fetch",
+				URL:       "https://mcp-server:8081/mcp",
+				Method:    "GET",
+				SessionID: "s1",
+				AgentID:   "a1",
+			}
+			hash, _ := model.ActionHash(action)
+			approval := s.approvals.Create(action, hash, "DISRUPTIVE", "net_fetch_requires_approval", []string{"net_fetch_requires_approval"})
+
+			body, _ := json.Marshal(map[string]any{
+				"mode":        model.ApprovalModeScopedGrantOnly,
+				"ttl_seconds": 120,
+				"uses":        1,
+				"scope":       tt.scope,
+			})
+			req := httptest.NewRequest(http.MethodPost, "/v1/approvals/"+approval.ID+"/approve", bytes.NewBuffer(body))
+			rr := httptest.NewRecorder()
+			s.handleApprove(rr, req, approval.ID)
+			if rr.Code != http.StatusBadRequest {
+				t.Fatalf("expected 400, got %d", rr.Code)
+			}
+			var resp map[string]string
+			if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("failed to decode response: %v", err)
+			}
+			if resp["reason"] != tt.wantReason {
+				t.Fatalf("expected reason %q, got %q", tt.wantReason, resp["reason"])
+			}
+		})
 	}
 }
 
