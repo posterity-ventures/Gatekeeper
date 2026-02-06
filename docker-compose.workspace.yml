@@ -1,0 +1,8 @@
+services:
+  sandbox-runner:
+    # Replace tmpfs /workspace with a bind mount for local development.
+    # This file should be used with: docker compose -f docker-compose.yml -f docker-compose.workspace.yml up
+    tmpfs: !reset
+      - /tmp:rw,noexec,nosuid,size=64m
+    volumes:
+      - ${GK_WORKSPACE:-.}:/workspace:rw

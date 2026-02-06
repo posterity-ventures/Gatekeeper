@@ -18,19 +18,19 @@ It normalizes tool actions, evaluates policy, gates disruptive actions behind ap
   - Runner exec endpoints require `X-Gatekeeper-Runner-Token` (`GK_RUNNER_SHARED_SECRET`).
   - If `GK_ENV != dev`, missing/default secrets must fail startup (stable reason: `runner_secret_invalid`).
 
-## PR5 (MCP proxy) scope rules
-- Transport: HTTP JSON-RPC only (`POST /mcp`). No stdio support in PR5.
-- MCP auth: out of scope in PR5.
-- SSE client: out of scope in PR5 (use polling via `approvals/wait`).
-- net.fetch: remains stub/deny in PR5.
+## PR6 (MCP proxy + net.fetch) scope rules
+- Transport: HTTP JSON-RPC only (`POST /mcp`). No stdio support in PR6.
+- MCP auth: out of scope in PR6.
+- SSE client: out of scope in PR6 (use polling via `approvals/wait`).
+- net.fetch: in scope in PR6, but only via Gatekeeper policy + scoped approval tokens.
 - Tool-surface shaping:
   - Always list SAFE baseline tools:
     - `fs.read`
     - `shell.exec` constrained to `argv0=["ls"]`
-  - List DISRUPTIVE tools (`fs.write`, `fs.delete`) only if matching scoped tokens exist for the session.
+  - List DISRUPTIVE tools (`fs.write`, `fs.delete`, `net.fetch`) only if matching scoped tokens exist for the session.
   - Do not leak `token_id` values in `tools/list` responses (token IDs are returned only by `approvals/wait` after approval).
 
-## API endpoints added in PR5
+## API endpoints added in PR5/PR6
 - `GET /v1/tokens/active?session_id=...` returns scoped tokens only (one-shot tokens omitted).
 - `GET /v1/approvals/{id}` returns approval status and includes `token_id` only when approved.
 

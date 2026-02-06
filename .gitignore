@@ -9,3 +9,4 @@ bin/
 /rulepacks/dev-pubkey/private.key.pem
 /rulepacks/dev-pubkey/private_key
 /rulepacks/dev-pubkey/key.pem
+.gocache/

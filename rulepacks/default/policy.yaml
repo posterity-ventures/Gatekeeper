@@ -14,8 +14,11 @@ allow:
     paths:
       - /workspace/**
   net_fetch:
-    domains: []
-    methods: []
+    domains:
+      - example.com
+      - mcp-server
+    methods:
+      - GET
 
 blocked:
   sensitive_paths:

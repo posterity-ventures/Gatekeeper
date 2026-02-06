@@ -1,0 +1,65 @@
+name: Pilot / Support Request
+description: Start a Gatekeeper pilot or request implementation support
+title: "[Pilot] "
+labels:
+  - pilot
+  - needs-triage
+assignees: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for your interest in Gatekeeper.
+        Fill out this form so we can scope the right pilot/support path.
+
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Use case summary
+      description: What workflow are you trying to secure or unblock?
+      placeholder: We run autonomous coding agents against internal repos and need policy-gated file/network actions.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: agent_stack
+    attributes:
+      label: Current agent stack
+      description: Choose the closest stack you currently use.
+      options:
+        - OpenClaw
+        - MCP client (custom)
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: deployment_context
+    attributes:
+      label: Deployment context
+      description: Where do you expect Gatekeeper to run first?
+      options:
+        - Local
+        - Dev
+        - Staging
+        - Production
+    validations:
+      required: true
+
+  - type: textarea
+    id: security_requirements
+    attributes:
+      label: Security/compliance requirements
+      description: Any controls, audit, or policy requirements we should account for?
+      placeholder: SOC2 logging expectations, secret handling constraints, restricted egress requirements, etc.
+    validations:
+      required: true
+
+  - type: input
+    id: timeline
+    attributes:
+      label: Desired timeline
+      description: When do you want to start and what is your target decision date?
+      placeholder: Start in 2 weeks, decision in 6 weeks
+    validations:
+      required: true

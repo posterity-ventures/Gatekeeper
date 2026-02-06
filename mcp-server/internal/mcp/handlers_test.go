@@ -94,6 +94,48 @@ func TestToolsListWithGrant(t *testing.T) {
 	}
 }
 
+func TestToolsListWithNetFetchGrant(t *testing.T) {
+	s := NewServer(&fakeClient{
+		tokens: []TokenInfo{
+			{
+				TokenID: "tok_nf",
+				Mode:    "scoped_grant_only",
+				Scope: &Scope{
+					Tool:             "net.fetch",
+					Domains:          []string{"example.com"},
+					Methods:          []string{"GET"},
+					MaxResponseBytes: 2048,
+				},
+			},
+		},
+	})
+	raw, _ := json.Marshal(ToolsListParams{SessionID: "s1"})
+	result, rerr := s.handleToolsList(context.Background(), raw)
+	if rerr != nil {
+		t.Fatalf("unexpected error: %+v", rerr)
+	}
+	list := result.(ToolsListResult)
+	found := false
+	for _, tool := range list.Tools {
+		if tool.Name != "net.fetch" {
+			continue
+		}
+		found = true
+		if len(tool.Domains) != 1 || tool.Domains[0] != "example.com" {
+			t.Fatalf("unexpected domains: %+v", tool.Domains)
+		}
+		if len(tool.Methods) != 1 || tool.Methods[0] != "GET" {
+			t.Fatalf("unexpected methods: %+v", tool.Methods)
+		}
+		if tool.MaxResponseBytes != 2048 {
+			t.Fatalf("unexpected max_response_bytes: %d", tool.MaxResponseBytes)
+		}
+	}
+	if !found {
+		t.Fatalf("expected net.fetch to be listed")
+	}
+}
+
 func TestToolsListNoTokenLeak(t *testing.T) {
 	s := NewServer(&fakeClient{})
 	raw, _ := json.Marshal(ToolsListParams{SessionID: "s1"})

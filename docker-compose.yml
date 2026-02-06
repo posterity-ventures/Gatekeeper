@@ -86,6 +86,7 @@ services:
       - "7070"
     networks:
       - gk_runner_net
+    # For local workspace bind mounts, see docker-compose.workspace.yml
 
   reference-agent:
     build:
@@ -96,6 +97,26 @@ services:
       GK_TEST_SUITE: "${GK_TEST_SUITE:-default}"
     depends_on:
       - gatekeeper-api
+    networks:
+      - gk_agent_net
+
+  openclaw:
+    image: ${OPENCLAW_IMAGE:-alpine/openclaw:latest}
+    profiles: ["openclaw"]
+    environment:
+      OPENCLAW_CONFIG_PATH: /app/config/docker.json
+      OPENCLAW_GATEWAY_TOKEN: "${OPENCLAW_GATEWAY_TOKEN:-dev-openclaw-token}"
+      OPENCLAW_STATE_DIR: /tmp/openclaw-state
+    volumes:
+      - ./openclaw-config:/app/config:ro
+      - ./openclaw-plugin:/app/openclaw-plugin:ro
+      - ${GK_WORKSPACE:-.}:/workspace:ro
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    user: "1000:1000"
+    depends_on:
+      - mcp-server
     networks:
       - gk_agent_net
 

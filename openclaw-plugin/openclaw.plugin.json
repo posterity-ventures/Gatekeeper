@@ -1,0 +1,29 @@
+{
+  "id": "openclaw-plugin",
+  "name": "Gatekeeper Tools",
+  "description": "Routes OpenClaw tool calls through Gatekeeper MCP",
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "mcpUrl": {
+        "type": "string",
+        "minLength": 1
+      },
+      "workspaceRoot": {
+        "type": "string",
+        "minLength": 1
+      },
+      "workspaceMount": {
+        "type": "string",
+        "minLength": 1
+      },
+      "approvalTimeoutSeconds": {
+        "type": [
+          "string",
+          "number"
+        ]
+      }
+    },
+    "additionalProperties": false
+  }
+}

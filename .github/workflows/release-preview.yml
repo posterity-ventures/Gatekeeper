@@ -1,0 +1,63 @@
+name: release-preview
+
+on:
+  push:
+    tags:
+      - "preview/v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Preview tag (preview/v*)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  preview-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Resolve tag
+        id: vars
+        run: |
+          TAG="${{ github.ref_name }}"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+          fi
+          if [[ ! "${TAG}" =~ ^preview/v ]]; then
+            echo "invalid tag: ${TAG}" >&2
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Build release preview artifacts
+        run: |
+          chmod +x scripts/release_preview.sh
+          scripts/release_preview.sh --tag "${{ steps.vars.outputs.tag }}" --out-dir "dist/release-preview/${{ steps.vars.outputs.tag }}"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-preview-${{ steps.vars.outputs.tag }}
+          path: dist/release-preview/${{ steps.vars.outputs.tag }}
+          if-no-files-found: error
+
+      - name: Publish preview GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.vars.outputs.tag }}
+          name: Gatekeeper Preview ${{ steps.vars.outputs.tag }}
+          prerelease: true
+          generate_release_notes: true
+          files: |
+            dist/release-preview/${{ steps.vars.outputs.tag }}/*

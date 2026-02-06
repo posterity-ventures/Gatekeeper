@@ -1,0 +1,33 @@
+{
+  "name": "@gatekeeper/openclaw-plugin",
+  "version": "0.1.0",
+  "description": "Gatekeeper-backed tools for OpenClaw",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "openclaw": {
+    "extensions": [
+      "dist/index.js"
+    ]
+  },
+  "files": [
+    "dist",
+    "openclaw.plugin.json"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@sinclair/typebox": "^0.34.0",
+    "shell-quote": "^1.8.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/shell-quote": "^1.7.5",
+    "typescript": "^5.7.3"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
