@@ -44,29 +44,19 @@ cp .env.example .env
 ./scripts/rotate_dev_secret.sh
 ```
 
-3) Start Gatekeeper with host access.
+3) Run one-command bootstrap (stack start + OpenClaw hardening + doctor).
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.host.yml up -d --build
+scripts/gatekeeper_bootstrap.sh \
+  --workspace-root "/path/to/your/project" \
+  --openclaw-config "${HOME}/.openclaw/openclaw.json"
 ```
 
-4) Run the stack doctor.
-
-```bash
-scripts/gatekeeper_doctor.sh
-```
-
-5) Open the UI/API/MCP endpoints.
+4) Open the UI/API/MCP endpoints.
 
 - UI: `http://localhost:3000`
 - API: `http://localhost:8080`
 - MCP: `http://localhost:8081/mcp`
-
-For OpenClaw hardening fast path:
-
-```bash
-scripts/openclaw_first_run.sh --config "${HOME}/.openclaw/openclaw.json" --workspace-root "/path/to/your/project"
-```
 
 ## Pilot / Support
 
@@ -90,9 +80,11 @@ constraints. Enforcement does not rely on prompt instructions.
 ### OpenClaw (Local / Containerized)
 
 - Local hardening and validation scripts:
+  - `scripts/gatekeeper_bootstrap.sh`
   - `scripts/openclaw_first_run.sh`
   - `scripts/openclaw_harden_setup.sh`
   - `scripts/openclaw_harden_doctor.sh`
+  - `scripts/gatekeeper_doctor.sh --format json`
 - Guide: `docs/OPENCLAW_INTEGRATION.md`
 
 ### MCP JSON-RPC
@@ -120,8 +112,11 @@ constraints. Enforcement does not rely on prompt instructions.
   - Build script: `scripts/release_preview.sh`
   - Process doc: `docs/RELEASE_PREVIEW.md`
 - Branch protection strict-mode helpers:
-  - Verify: `scripts/branch_protection_strict.sh --verify --repo posterity-ventures/Gatekeeper`
-  - Apply: `scripts/branch_protection_strict.sh --apply --repo posterity-ventures/Gatekeeper`
+  - Profile verify (solo/strict): `scripts/branch_protection_profile.sh --verify --profile solo --repo posterity-ventures/Gatekeeper`
+  - Profile apply (solo/strict): `scripts/branch_protection_profile.sh --apply --profile strict --repo posterity-ventures/Gatekeeper`
+  - Strict wrapper (backward-compatible): `scripts/branch_protection_strict.sh ...`
+- Drift automation:
+  - `.github/workflows/compliance-branch-protection.yml`
 
 ## Operational Docs Index
 
@@ -164,8 +159,10 @@ Additional checks:
 ```bash
 go test ./...
 node --test sdk/js/index.test.js
+scripts/test_gatekeeper_bootstrap.sh
 scripts/test_gatekeeper_doctor.sh
 scripts/test_openclaw_security.sh
+scripts/test_preview_sdk_install.sh
 ```
 
 ## Contributing And Roadmap

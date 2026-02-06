@@ -10,6 +10,9 @@ scripts/test_sdk_js_contract.sh
 echo "[ci-e2e] scripts/test_openclaw_first_run.sh"
 scripts/test_openclaw_first_run.sh
 
+echo "[ci-e2e] scripts/test_gatekeeper_doctor.sh"
+scripts/test_gatekeeper_doctor.sh
+
 echo "[ci-e2e] scripts/test_openclaw_security.sh"
 scripts/test_openclaw_security.sh
 

@@ -21,12 +21,30 @@ scripts/gatekeeper_doctor.sh \
   --compose-file docker-compose.host.yml \
   --openclaw-config openclaw-config/local.json
 
+JSON_OK="$(scripts/gatekeeper_doctor.sh \
+  --compose-file docker-compose.yml \
+  --compose-file docker-compose.host.yml \
+  --openclaw-config openclaw-config/local.json \
+  --format json)"
+echo "${JSON_OK}" | jq -e '.status == "HEALTHY"' >/dev/null
+echo "${JSON_OK}" | jq -e '.exit_code == 0' >/dev/null
+echo "${JSON_OK}" | jq -e '.checks | type == "array" and length > 0' >/dev/null
+
 if scripts/gatekeeper_doctor.sh \
   --compose-file docker-compose.yml \
   --compose-file docker-compose.host.yml \
   --mcp-url "http://127.0.0.1:65535/mcp" >/dev/null 2>&1; then
   fail "doctor should fail on broken MCP configuration"
 fi
+
+JSON_FAIL="$(scripts/gatekeeper_doctor.sh \
+  --compose-file docker-compose.yml \
+  --compose-file docker-compose.host.yml \
+  --mcp-url "http://127.0.0.1:65535/mcp" \
+  --format json || true)"
+echo "${JSON_FAIL}" | jq -e '.status == "UNHEALTHY"' >/dev/null
+echo "${JSON_FAIL}" | jq -e '.exit_code == 10' >/dev/null
+echo "${JSON_FAIL}" | jq -e '.checks[] | select(.name=="mcp.reachable" and .status=="fail") | .remediation | type=="string" and length>0' >/dev/null
 
 if scripts/gatekeeper_doctor.sh \
   --compose-file docker-compose.yml \

@@ -67,6 +67,10 @@ rm -f "${OUT_DIR}"/*
 
 PACK_JSON="$(cd sdk/js && npm pack --json)"
 PACK_FILE="$(echo "${PACK_JSON}" | jq -r '.[0].filename')"
+PACK_NAME="$(echo "${PACK_JSON}" | jq -r '.[0].name')"
+PACK_VERSION="$(echo "${PACK_JSON}" | jq -r '.[0].version')"
+PACK_SHASUM="$(echo "${PACK_JSON}" | jq -r '.[0].shasum // ""')"
+PACK_INTEGRITY="$(echo "${PACK_JSON}" | jq -r '.[0].integrity // ""')"
 if [[ -z "${PACK_FILE}" || "${PACK_FILE}" == "null" ]]; then
   echo "Failed to resolve packed filename." >&2
   exit 1
@@ -79,21 +83,44 @@ fi
 
 mv "${ROOT_DIR}/sdk/js/${PACK_FILE}" "${OUT_DIR}/${PACK_FILE}"
 (cd "${OUT_DIR}" && shasum -a 256 "${PACK_FILE}" > SHA256SUMS)
+PACK_SHA256="$(awk '{print $1}' "${OUT_DIR}/SHA256SUMS")"
 
 CREATED_AT="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 jq -n \
   --arg release_tag "${RELEASE_TAG}" \
   --arg created_at "${CREATED_AT}" \
+  --arg package_name "${PACK_NAME}" \
+  --arg package_version "${PACK_VERSION}" \
+  --arg npm_shasum "${PACK_SHASUM}" \
+  --arg npm_integrity "${PACK_INTEGRITY}" \
   --arg artifact "${PACK_FILE}" \
+  --arg artifact_sha256 "${PACK_SHA256}" \
   '{
     release_tag: $release_tag,
     created_at: $created_at,
+    package: {
+      name: $package_name,
+      version: $package_version,
+      npm_shasum: $npm_shasum,
+      npm_integrity: $npm_integrity
+    },
+    files: {
+      tarball: $artifact,
+      checksums: "SHA256SUMS",
+      manifest: "release-preview.json"
+    },
     artifacts: [
       {
         file: $artifact,
-        checksum_file: "SHA256SUMS"
+        checksum_file: "SHA256SUMS",
+        sha256: $artifact_sha256
       }
-    ]
+    ],
+    install: {
+      package_name: $package_name,
+      tarball: $artifact,
+      verify_checksum_by_default: true
+    }
   }' > "${OUT_DIR}/release-preview.json"
 
 echo "Release preview artifacts created:"

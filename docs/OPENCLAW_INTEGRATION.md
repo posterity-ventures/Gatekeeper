@@ -42,15 +42,23 @@ npm run build
 Run first-time setup in one command:
 
 ```
-scripts/openclaw_first_run.sh \
-  --config "${HOME}/.openclaw/openclaw.json" \
+scripts/gatekeeper_bootstrap.sh \
+  --openclaw-config "${HOME}/.openclaw/openclaw.json" \
   --workspace-root "/path/to/your/project"
 ```
 
 Then verify the whole Gatekeeper stack health:
 
 ```
-scripts/gatekeeper_doctor.sh --openclaw-config "${HOME}/.openclaw/openclaw.json"
+scripts/gatekeeper_doctor.sh --openclaw-config "${HOME}/.openclaw/openclaw.json" --format json | jq
+```
+
+Legacy first-run wrapper is still available:
+
+```
+scripts/openclaw_first_run.sh \
+  --config "${HOME}/.openclaw/openclaw.json" \
+  --workspace-root "/path/to/your/project"
 ```
 
 ### 1) Start Gatekeeper with a workspace bind mount
@@ -114,6 +122,7 @@ If you prefer manual editing, start from `openclaw-config/local.json` and update
 scripts/test_openclaw_first_run.sh
 scripts/test_openclaw_local.sh
 scripts/test_openclaw_hardening_local.sh
+scripts/test_gatekeeper_bootstrap.sh
 scripts/test_gatekeeper_doctor.sh
 ```
 

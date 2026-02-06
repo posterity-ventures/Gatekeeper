@@ -1,79 +1,107 @@
 # Branch Protection Baseline
 
-This document defines the GitHub branch/ruleset baseline for Gatekeeper.
+This document defines the branch-protection profiles and compliance checks for
+Gatekeeper.
 
 ## Goals
 
 - Protect `main` from unvalidated merges.
 - Keep required check names stable and explicit.
-- Restrict preview tag creation to trusted maintainers.
+- Make branch-policy drift detectable and reversible.
 
 ## Required Status Check Names
 
-Use these exact status checks in GitHub branch protection:
+GitHub required checks must use these exact contexts:
 
 - `ci-fast / fast-checks`
-- `ci-e2e / e2e-checks` (recommended for strict mode)
+- `ci-e2e / e2e-checks`
 
-If workflow/job names change, update:
+If workflow or job names change, update:
 
 - `.github/workflows/ci-fast.yml`
 - `.github/workflows/ci-e2e.yml`
 - `docs/CI.md`
 - this document
 
-## Main Branch Ruleset (Recommended)
+## Policy Profiles
 
-Branch target:
+Profile `solo`:
 
-- `main`
+- required approvals: `0`
+- strict required checks: enabled
+- required check contexts: `ci-fast / fast-checks`, `ci-e2e / e2e-checks`
 
-Enable:
+Profile `strict`:
 
-- Require a pull request before merging.
-- Require approvals (at least 1).
-- Dismiss stale approvals on new commits.
-- Require status checks to pass before merging.
-- Require branches to be up to date before merging.
-- Include administrators (recommended).
-- Block force pushes.
-- Block branch deletion.
+- required approvals: `1`
+- strict required checks: enabled
+- required check contexts: `ci-fast / fast-checks`, `ci-e2e / e2e-checks`
 
-Required checks:
+Shared controls in both profiles:
 
-- Minimum: `ci-fast / fast-checks`
-- Strict: `ci-fast / fast-checks` + `ci-e2e / e2e-checks`
+- dismiss stale approvals
+- enforce admins
+- block force pushes/deletions
+- require linear history
+- require conversation resolution
 
-Strict mode prerequisite:
+## Policy-as-Code Commands
 
-- `.github/workflows/ci-e2e.yml` must run on pull requests so
-  `ci-e2e / e2e-checks` is produced before merge.
-
-## Policy-as-Code Helper
-
-Render strict policy payload:
+Render payload:
 
 ```bash
-scripts/branch_protection_strict.sh --render --repo posterity-ventures/Gatekeeper
+scripts/branch_protection_profile.sh --render --profile solo --repo posterity-ventures/Gatekeeper
 ```
 
-Verify current settings:
+Verify live settings:
+
+```bash
+scripts/branch_protection_profile.sh --verify --profile solo --repo posterity-ventures/Gatekeeper
+scripts/branch_protection_profile.sh --verify --profile strict --repo posterity-ventures/Gatekeeper
+```
+
+Apply profile (requires repo admin rights):
+
+```bash
+scripts/branch_protection_profile.sh --apply --profile solo --repo posterity-ventures/Gatekeeper
+scripts/branch_protection_profile.sh --apply --profile strict --repo posterity-ventures/Gatekeeper
+```
+
+Backward-compatible strict helper:
 
 ```bash
 scripts/branch_protection_strict.sh --verify --repo posterity-ventures/Gatekeeper
 ```
 
-Apply strict settings (requires admin rights in GitHub):
+## Compliance Workflow
+
+Workflow:
+
+- `.github/workflows/compliance-branch-protection.yml`
+
+Triggers:
+
+- `schedule`
+- `workflow_dispatch`
+
+Behavior:
+
+- verifies live branch protection against selected profile
+- fails on drift (missing checks, wrong approval count, relaxed controls)
+
+## Rollback
+
+If a temporary policy change is needed, restore baseline with:
 
 ```bash
-scripts/branch_protection_strict.sh --apply --repo posterity-ventures/Gatekeeper
+scripts/branch_protection_profile.sh --apply --profile solo --repo posterity-ventures/Gatekeeper
 ```
 
-If apply fails with HTTP 403:
+For stricter gating after review capacity is available:
 
-- GitHub may require repository visibility/plan support for this endpoint.
-- Use `--render` to keep policy-as-code and apply equivalent settings manually in
-  repository Settings -> Branches/Rulesets.
+```bash
+scripts/branch_protection_profile.sh --apply --profile strict --repo posterity-ventures/Gatekeeper
+```
 
 ## Preview Tag Ruleset (Recommended)
 
@@ -83,15 +111,9 @@ Tag target:
 
 Enable:
 
-- Restrict tag creation/update to maintainers/release managers.
-- Disallow tag deletion for non-admins.
+- restrict tag creation/update to maintainers/release managers
+- disallow tag deletion for non-admins
 
 Release workflow dependency:
 
-- `.github/workflows/release-preview.yml` triggers only on `preview/v*`.
-
-## Operational Notes
-
-- `ci-fast` is the merge gate for fast feedback.
-- `ci-e2e` runs on `main` push, nightly schedule, and manual dispatch.
-- Release preview artifacts are internal-only in this stage; no `npm publish`.
+- `.github/workflows/release-preview.yml` triggers only on `preview/v*`
