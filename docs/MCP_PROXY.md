@@ -53,6 +53,7 @@ Token handling:
 - If `token` is present, MCP forwards it as `X-GK-Token`.
 - `ASK` returns `approval_required`.
 - `DENY`/`BLOCKED` map to JSON-RPC error `-32001` (`action_denied`).
+- `ASK` responses may include `approval_artifact` for signed approval replay protection.
 
 ### `approvals/wait`
 
@@ -107,6 +108,8 @@ PR6 uses stable snake_case reason enums for net.fetch-related rejections:
 - Policy: `net_fetch_invalid_url`, `net_fetch_invalid_scheme`, `net_fetch_blocked_host`, `net_fetch_domain_not_allowed`, `net_fetch_method_not_allowed`
 - Scope validation on approve: `net_fetch_scope_tool_mismatch`, `net_fetch_scope_missing`, `net_fetch_scope_domain_not_allowed`, `net_fetch_scope_method_not_allowed`, `net_fetch_scope_invalid_limits`
 - Request-body limit: `net_fetch_body_too_large`
+- Egress runtime enforcement: `egress_denied`, `egress_policy_drift`
+- Scoped capability monotonicity: `capability_escalation`
 
 ## Appendix
 

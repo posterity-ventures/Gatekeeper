@@ -27,8 +27,19 @@ Environment variables:
 - `GK_EGRESS_TIMEOUT` (default `10s`)
 - `GK_EGRESS_MAX_RESPONSE_BYTES` (default `1048576`)
 - `GK_EGRESS_MAX_BODY_BYTES` (default `65536`)
+- `GK_EGRESS_ALLOWED_DOMAINS` (comma-separated, default `example.com,mcp-server`)
+- `GK_EGRESS_ALLOWED_METHODS` (comma-separated, default `GET`)
+- `GK_EGRESS_ALLOWED_CIDRS` (comma-separated, optional)
 
 `egress-proxy` requires the `X-Gatekeeper-Egress-Token` header on all requests except `/healthz`.
+
+## Drift Fail-Closed
+
+Gatekeeper API and egress-proxy compare a deterministic policy hash for `net.fetch`.
+If hashes drift, egress execution fails closed with HTTP `503`.
+
+- Drift reason enum: `egress_policy_drift`
+- Policy deny reason enum: `egress_denied`
 
 ## Demo rulepack
 
@@ -53,4 +64,11 @@ sh scripts/demo_netfetch.sh
 
 ```
 sh scripts/test_egress_isolation.sh
+```
+
+## net.fetch policy and drift tests
+
+```
+scripts/test_net_fetch_policy.sh
+scripts/test_egress_drift_failclosed.sh
 ```

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -18,10 +19,11 @@ import (
 )
 
 type Config struct {
-	Timeout          time.Duration
-	MaxResponseBytes int
-	MaxBodyBytes     int
-	AllowHTTP        bool
+	Timeout            time.Duration
+	MaxResponseBytes   int
+	MaxBodyBytes       int
+	AllowHTTP          bool
+	ExpectedPolicyHash string
 }
 
 type Result struct {
@@ -48,6 +50,9 @@ var allowedHeaders = map[string]bool{
 }
 
 func Do(ctx context.Context, req types.FetchRequest, cfg Config) (*Result, error) {
+	if strings.TrimSpace(cfg.ExpectedPolicyHash) != "" && strings.TrimSpace(req.PolicyHash) != strings.TrimSpace(cfg.ExpectedPolicyHash) {
+		return nil, &Error{StatusCode: http.StatusServiceUnavailable, Reason: "egress_policy_drift"}
+	}
 	parsed, err := url.Parse(strings.TrimSpace(req.URL))
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
 		return nil, &Error{StatusCode: http.StatusBadRequest, Reason: "invalid_url"}
@@ -59,11 +64,17 @@ func Do(ctx context.Context, req types.FetchRequest, cfg Config) (*Result, error
 	if method != http.MethodGet && method != http.MethodPost {
 		return nil, &Error{StatusCode: http.StatusBadRequest, Reason: "method_not_allowed"}
 	}
+	host := strings.ToLower(parsed.Hostname())
+	if !containsFolded(req.AllowedDomains, host) {
+		return nil, &Error{StatusCode: http.StatusForbidden, Reason: "egress_denied"}
+	}
+	if !containsFolded(req.AllowedMethods, method) {
+		return nil, &Error{StatusCode: http.StatusForbidden, Reason: "egress_denied"}
+	}
 	body, err := decodeBody(req.BodyB64, cfg.MaxBodyBytes)
 	if err != nil {
 		return nil, err
 	}
-	host := parsed.Hostname()
 	resolved, err := ssrf.ResolveAndFilter(ctx, host)
 	if err != nil {
 		if ssrf.IsBlockedHostError(err) {
@@ -73,6 +84,11 @@ func Do(ctx context.Context, req types.FetchRequest, cfg Config) (*Result, error
 	}
 	if len(resolved) == 0 {
 		return nil, &Error{StatusCode: http.StatusBadRequest, Reason: "dns_failed"}
+	}
+	if len(req.AllowedCIDRs) > 0 {
+		if !ipAllowed(resolved, req.AllowedCIDRs) {
+			return nil, &Error{StatusCode: http.StatusForbidden, Reason: "egress_denied"}
+		}
 	}
 
 	timeout := cfg.Timeout
@@ -172,4 +188,36 @@ func readLimited(r io.Reader, maxBytes int) ([]byte, bool, error) {
 		return b[:maxBytes], true, nil
 	}
 	return b, false, nil
+}
+
+func containsFolded(list []string, value string) bool {
+	if value == "" {
+		return false
+	}
+	needle := strings.ToLower(strings.TrimSpace(value))
+	for _, item := range list {
+		if strings.ToLower(strings.TrimSpace(item)) == needle {
+			return true
+		}
+	}
+	return false
+}
+
+func ipAllowed(addrs []netip.Addr, cidrs []string) bool {
+	prefixes := make([]netip.Prefix, 0, len(cidrs))
+	for _, raw := range cidrs {
+		pfx, err := netip.ParsePrefix(strings.TrimSpace(raw))
+		if err != nil {
+			return false
+		}
+		prefixes = append(prefixes, pfx)
+	}
+	for _, addr := range addrs {
+		for _, pfx := range prefixes {
+			if pfx.Contains(addr) {
+				return true
+			}
+		}
+	}
+	return false
 }

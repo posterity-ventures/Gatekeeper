@@ -28,8 +28,17 @@ func (s *Store) Issue(token model.Token) model.Token {
 	if token.TokenID == "" {
 		token.TokenID = randomID()
 	}
+	if token.JTI == "" {
+		token.JTI = randomID()
+	}
+	if token.Nonce == "" {
+		token.Nonce = randomID()
+	}
 	token.IssuedAt = time.Now().UTC()
 	token.ExpiresAt = token.IssuedAt.Add(time.Duration(token.TTLSeconds) * time.Second)
+	if token.Scope != nil && token.ParentScopeHash == "" {
+		token.ParentScopeHash = ScopeHash(*token.Scope)
+	}
 	s.tokens[token.TokenID] = token
 	return token
 }

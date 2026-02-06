@@ -19,4 +19,10 @@ scripts/test_openclaw_security.sh
 echo "[ci-e2e] scripts/test_mcp_integration.sh"
 scripts/test_mcp_integration.sh
 
+echo "[ci-e2e] scripts/test_net_fetch_policy.sh"
+scripts/test_net_fetch_policy.sh
+
+echo "[ci-e2e] scripts/test_egress_drift_failclosed.sh"
+scripts/test_egress_drift_failclosed.sh
+
 echo "[ci-e2e] PASS"

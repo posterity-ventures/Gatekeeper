@@ -16,6 +16,9 @@
 - Milestone 12 complete: branch protection profile automation and compliance drift workflow are implemented.
 - Milestone 13 complete: bootstrap onboarding and structured doctor diagnostics are implemented.
 - Milestone 14 complete: preview SDK artifact install path and smoke validation are implemented.
+- Milestone 15 complete: signed approval artifacts, replay defense, and monotone capability envelopes are implemented.
+- Milestone 16 complete: tamper-evident audit chaining and verification tooling are implemented.
+- Milestone 17 complete: fail-closed `net.fetch` egress drift enforcement and policy tests are implemented.
 - Validation is green for all milestone test commands listed below.
 
 ## Milestones
@@ -34,6 +37,9 @@
 12. Branch protection profiles + drift automation
 13. Bootstrap UX + structured doctor diagnostics
 14. Internal preview install + consumer smoke path
+15. Signed approval artifacts + monotone envelopes
+16. Tamper-evident audit chain + verifier
+17. Controlled `net.fetch` + fail-closed egress drift
 
 ## Risks
 
@@ -711,6 +717,163 @@ Why:
 - Preview consumer smoke call (`listTools`) after install: PASS
 - Packaging parity test remains green: PASS
 
+## Non-trivial Decision 15 (Milestone 15)
+
+Goal: choose how to harden approval handoff semantics without introducing heavyweight identity infrastructure.
+
+Option 1: keep opaque token IDs only  
+Option 2: immediate full mTLS/SPIFFE rollout  
+Option 3: signed approval artifacts + monotone scope checks + replay cache
+
+Chosen: Option 3.
+
+Why:
+
+- Adds cryptographic binding and replay defense now with minimal infra cost.
+- Preserves current shared-secret deployment model.
+- Enforces non-escalating capability issuance with deterministic rejects.
+
+## Milestone 15 Result
+
+### What Changed
+
+- Added signed approval artifact support:
+  - `api/internal/approvals/signer.go`
+  - `api/internal/approvals/verify.go`
+- Added replay validation tests:
+  - `api/internal/approvals/signer_test.go`
+- Added token claims helpers and scope hashing:
+  - `api/internal/tokens/claims.go`
+  - `api/internal/tokens/claims_test.go`
+- Extended token model with claim-like fields (`jti`, `nonce`, `parent_scope_hash`):
+  - `api/internal/model/types.go`
+  - `api/internal/tokens/store.go`
+- Enforced monotone scoped approvals in API approve flow:
+  - reject scope widening with `capability_escalation`
+  - optional signed artifact verification in `approve` path
+  - `api/cmd/gatekeeper/main.go`
+  - `api/cmd/gatekeeper/main_test.go`
+
+### How To Test
+
+- `go test ./api/internal/approvals -run TestApprovalArtifactReplay -count=1`
+- `go test ./api/internal/tokens -run TestScopeCannotEscalate -count=1`
+- `go test ./api/cmd/gatekeeper -run TestHandleApproveRejectsCapabilityEscalation -count=1`
+
+### Validation Outcomes
+
+- Approval artifact replay test: PASS
+- Scope escalation test: PASS
+- API capability escalation reject path: PASS
+
+## Non-trivial Decision 16 (Milestone 16)
+
+Goal: choose audit integrity approach with low operational overhead.
+
+Option 1: keep plain JSONL only  
+Option 2: external ledger/database  
+Option 3: hash-chained JSONL with local verifier
+
+Chosen: Option 3.
+
+Why:
+
+- Keeps deployment simple and self-hosted-friendly.
+- Makes tampering independently detectable.
+- Adds deterministic CI/operator verification without extra services.
+
+## Milestone 16 Result
+
+### What Changed
+
+- Reworked audit logger to emit chain metadata:
+  - `seq`, `chain_id`, `prev_hash`, `entry_hash`
+  - `api/internal/audit/audit.go`
+- Added chain verifier and typed verification errors:
+  - `api/internal/audit/verify.go`
+- Added audit integrity tests:
+  - `api/internal/audit/audit_test.go`
+- Added verifier CLI + fixture helper:
+  - `api/cmd/auditverify/main.go`
+  - `api/cmd/auditfixture/main.go`
+- Added operator scripts:
+  - `scripts/verify_audit_chain.sh`
+  - `scripts/test_verify_audit_chain.sh`
+- Added `scripts/test_verify_audit_chain.sh` into fast CI lane:
+  - `scripts/ci_fast.sh`
+
+### How To Test
+
+- `scripts/test_verify_audit_chain.sh`
+- `go test ./api/internal/audit -count=1`
+- `scripts/verify_audit_chain.sh /var/log/gatekeeper/audit.jsonl` (on running stack)
+
+### Validation Outcomes
+
+- Chain verification positive path: PASS
+- Tamper detection path: PASS
+- Fast CI lane includes verifier test and stays green: PASS
+
+## Non-trivial Decision 17 (Milestone 17)
+
+Goal: enable `net.fetch` with stronger runtime fail-closed guarantees.
+
+Option 1: rely on API policy only  
+Option 2: keep `net.fetch` denied  
+Option 3: API+egress dual enforcement with drift hash checks
+
+Chosen: Option 3.
+
+Why:
+
+- Preserves useful outbound functionality.
+- Adds second-line runtime guard in egress-proxy.
+- Fails closed when API and egress policy views drift.
+
+## Milestone 17 Result
+
+### What Changed
+
+- Extended policy schema for optional net.fetch CIDRs:
+  - `api/internal/policy/config.go`
+  - `rulepacks/default/policy.yaml`
+  - `rulepacks/demo-egress/policy.yaml`
+- Added API egress guard transport fields and policy/scope intersections:
+  - `api/internal/egress/client.go`
+  - `api/cmd/gatekeeper/main.go`
+- Added deterministic net.fetch policy hash calculation in API and egress-proxy:
+  - `api/cmd/gatekeeper/main.go`
+  - `egress-proxy/cmd/egressproxy/main.go`
+- Added egress-proxy fail-closed checks:
+  - policy drift -> `egress_policy_drift`
+  - policy deny -> `egress_denied`
+  - `egress-proxy/internal/fetch/fetch.go`
+  - `egress-proxy/internal/fetch/fetch_test.go`
+- Added compose egress allowlist wiring:
+  - `docker-compose.yml`
+- Added validation scripts:
+  - `scripts/test_net_fetch_policy.sh`
+  - `scripts/test_egress_drift_failclosed.sh`
+- Added e2e lane coverage:
+  - `scripts/ci_e2e.sh`
+
+### How To Test
+
+- `scripts/test_net_fetch_policy.sh`
+- `scripts/test_egress_drift_failclosed.sh`
+- `scripts/test_mcp_integration.sh`
+- `scripts/redteam_runner.sh`
+- `go test ./...`
+
+### Validation Outcomes
+
+- net.fetch policy integration: PASS
+- egress drift fail-closed (`503`) integration: PASS
+- MCP integration suite: PASS
+- runner redteam harness: PASS
+- full Go test suite: PASS
+- fast CI lane: PASS
+
 ## Current State
 
 - Milestone 1: `COMPLETED`
@@ -727,3 +890,6 @@ Why:
 - Milestone 12: `COMPLETED`
 - Milestone 13: `COMPLETED`
 - Milestone 14: `COMPLETED`
+- Milestone 15: `COMPLETED`
+- Milestone 16: `COMPLETED`
+- Milestone 17: `COMPLETED`

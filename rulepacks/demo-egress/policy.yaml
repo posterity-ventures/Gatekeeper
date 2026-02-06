@@ -18,6 +18,7 @@ allow:
       - example.com
     methods:
       - GET
+    cidrs: []
 
 blocked:
   sensitive_paths:

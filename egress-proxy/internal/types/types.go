@@ -7,6 +7,10 @@ type FetchRequest struct {
 	BodyB64          string            `json:"body_b64,omitempty"`
 	MaxResponseBytes int               `json:"max_response_bytes,omitempty"`
 	TimeoutMs        int               `json:"timeout_ms,omitempty"`
+	AllowedDomains   []string          `json:"allowed_domains,omitempty"`
+	AllowedMethods   []string          `json:"allowed_methods,omitempty"`
+	AllowedCIDRs     []string          `json:"allowed_cidrs,omitempty"`
+	PolicyHash       string            `json:"policy_hash,omitempty"`
 }
 
 type FetchResponse struct {

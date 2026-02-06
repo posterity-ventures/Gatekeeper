@@ -90,15 +90,18 @@ type Scope struct {
 }
 
 type Token struct {
-	TokenID       string    `json:"token_id"`
-	SessionID     string    `json:"session_id"`
-	AgentID       string    `json:"agent_id"`
-	Mode          string    `json:"mode"`
-	ActionHash    string    `json:"action_hash,omitempty"`
-	Scope         *Scope    `json:"scope,omitempty"`
-	TTLSeconds    int       `json:"ttl_seconds"`
-	UsesRemaining int       `json:"uses_remaining"`
-	IssuedAt      time.Time `json:"issued_at"`
-	ExpiresAt     time.Time `json:"-"`
-	ApprovalID    string    `json:"approval_id,omitempty"`
+	TokenID         string    `json:"token_id"`
+	JTI             string    `json:"jti,omitempty"`
+	Nonce           string    `json:"nonce,omitempty"`
+	SessionID       string    `json:"session_id"`
+	AgentID         string    `json:"agent_id"`
+	Mode            string    `json:"mode"`
+	ActionHash      string    `json:"action_hash,omitempty"`
+	Scope           *Scope    `json:"scope,omitempty"`
+	ParentScopeHash string    `json:"parent_scope_hash,omitempty"`
+	TTLSeconds      int       `json:"ttl_seconds"`
+	UsesRemaining   int       `json:"uses_remaining"`
+	IssuedAt        time.Time `json:"issued_at"`
+	ExpiresAt       time.Time `json:"-"`
+	ApprovalID      string    `json:"approval_id,omitempty"`
 }

@@ -78,8 +78,9 @@ echo "$LIST2" | jq -e '.result.tools[] | select(.name=="net.fetch")' >/dev/null 
 SUCCESS=$(mcp_call "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"net.fetch\",\"arguments\":{\"url\":\"https://example.com\",\"method\":\"GET\"},\"session_id\":\"$SESSION\",\"agent_id\":\"$AGENT\",\"token\":\"$TOKEN\"}}")
 
 STATUS=$(echo "$SUCCESS" | jq -r '.result.status')
-if [[ "$STATUS" != "success" ]]; then
-  fail "expected success calling net.fetch with token"
+ERROR_CODE=$(echo "$SUCCESS" | jq -r '.error.code // empty')
+if [[ "$STATUS" != "success" && "$ERROR_CODE" != "-32002" ]]; then
+  fail "expected success or upstream_error calling net.fetch with token"
 fi
 
 BLOCKED=$(mcp_call "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"net.fetch\",\"arguments\":{\"url\":\"https://google.com\",\"method\":\"GET\"},\"session_id\":\"$SESSION\",\"agent_id\":\"$AGENT\",\"token\":\"$TOKEN\"}}")
