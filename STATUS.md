@@ -495,8 +495,8 @@ Why:
 
 - `scripts/ci_fast.sh`
 - verify required checks exist in GitHub settings with exact names:
-  - `ci-fast / fast-checks`
-  - `ci-e2e / e2e-checks` (strict mode)
+  - `fast-checks`
+  - `e2e-checks` (strict mode)
 
 ### Validation Outcomes
 

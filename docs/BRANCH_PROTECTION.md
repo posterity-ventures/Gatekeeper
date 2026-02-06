@@ -13,8 +13,8 @@ Gatekeeper.
 
 GitHub required checks must use these exact contexts:
 
-- `ci-fast / fast-checks`
-- `ci-e2e / e2e-checks`
+- `fast-checks`
+- `e2e-checks`
 
 If workflow or job names change, update:
 
@@ -29,13 +29,13 @@ Profile `solo`:
 
 - required approvals: `0`
 - strict required checks: enabled
-- required check contexts: `ci-fast / fast-checks`, `ci-e2e / e2e-checks`
+- required check contexts: `fast-checks`, `e2e-checks`
 
 Profile `strict`:
 
 - required approvals: `1`
 - strict required checks: enabled
-- required check contexts: `ci-fast / fast-checks`, `ci-e2e / e2e-checks`
+- required check contexts: `fast-checks`, `e2e-checks`
 
 Shared controls in both profiles:
 

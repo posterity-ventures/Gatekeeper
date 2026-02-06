@@ -7,8 +7,8 @@ BRANCH="main"
 PROFILE="solo"
 
 CHECKS=(
-  "ci-fast / fast-checks"
-  "ci-e2e / e2e-checks"
+  "fast-checks"
+  "e2e-checks"
 )
 
 usage() {

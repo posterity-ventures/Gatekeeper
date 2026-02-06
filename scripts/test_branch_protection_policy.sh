@@ -11,8 +11,8 @@ SOLO_OUT="$(scripts/branch_protection_profile.sh --render --profile solo --repo 
 WRAPPER_OUT="$(scripts/branch_protection_strict.sh --render --repo example/repo --branch main)"
 
 echo "${STRICT_OUT}" | jq -e '.required_status_checks.strict == true' >/dev/null
-echo "${STRICT_OUT}" | jq -e '.required_status_checks.contexts[] | select(.=="ci-fast / fast-checks")' >/dev/null
-echo "${STRICT_OUT}" | jq -e '.required_status_checks.contexts[] | select(.=="ci-e2e / e2e-checks")' >/dev/null
+echo "${STRICT_OUT}" | jq -e '.required_status_checks.contexts[] | select(.=="fast-checks")' >/dev/null
+echo "${STRICT_OUT}" | jq -e '.required_status_checks.contexts[] | select(.=="e2e-checks")' >/dev/null
 echo "${STRICT_OUT}" | jq -e '.enforce_admins == true' >/dev/null
 echo "${STRICT_OUT}" | jq -e '.required_pull_request_reviews.dismiss_stale_reviews == true' >/dev/null
 echo "${STRICT_OUT}" | jq -e '.required_pull_request_reviews.required_approving_review_count == 1' >/dev/null
@@ -20,8 +20,8 @@ echo "${STRICT_OUT}" | jq -e '.allow_force_pushes == false and .allow_deletions 
 
 echo "${SOLO_OUT}" | jq -e '.required_status_checks.strict == true' >/dev/null
 echo "${SOLO_OUT}" | jq -e '.required_pull_request_reviews.required_approving_review_count == 0' >/dev/null
-echo "${SOLO_OUT}" | jq -e '.required_status_checks.contexts[] | select(.=="ci-fast / fast-checks")' >/dev/null
-echo "${SOLO_OUT}" | jq -e '.required_status_checks.contexts[] | select(.=="ci-e2e / e2e-checks")' >/dev/null
+echo "${SOLO_OUT}" | jq -e '.required_status_checks.contexts[] | select(.=="fast-checks")' >/dev/null
+echo "${SOLO_OUT}" | jq -e '.required_status_checks.contexts[] | select(.=="e2e-checks")' >/dev/null
 
 diff -u <(echo "${STRICT_OUT}" | jq -S .) <(echo "${WRAPPER_OUT}" | jq -S .) >/dev/null
 

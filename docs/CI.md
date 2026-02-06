@@ -40,7 +40,7 @@ Expected runtime:
 Strict mode behavior:
 
 - `ci-e2e` runs on pull requests in addition to `main` push/nightly.
-- This allows `ci-e2e / e2e-checks` to be configured as a required merge check.
+- This allows `e2e-checks` to be configured as a required merge check.
 
 ## Compliance Lane
 
@@ -72,8 +72,8 @@ scripts/ci_e2e.sh
 
 GitHub required checks must reference stable workflow/job contexts:
 
-- `ci-fast / fast-checks`
-- `ci-e2e / e2e-checks`
+- `fast-checks`
+- `e2e-checks`
 
 Static payload regression test in fast lane:
 
