@@ -19,6 +19,9 @@ scripts/test_openclaw_security.sh
 echo "[ci-e2e] scripts/test_mcp_integration.sh"
 scripts/test_mcp_integration.sh
 
+echo "[ci-e2e] scripts/test_reference_agent_trifecta_e2e.sh"
+scripts/test_reference_agent_trifecta_e2e.sh
+
 echo "[ci-e2e] scripts/test_net_fetch_policy.sh"
 scripts/test_net_fetch_policy.sh
 

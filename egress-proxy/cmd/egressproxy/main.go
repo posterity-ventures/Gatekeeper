@@ -33,6 +33,7 @@ type Config struct {
 	AllowedDomains   []string
 	AllowedMethods   []string
 	AllowedCIDRs     []string
+	CACertPath       string
 }
 
 func main() {
@@ -68,6 +69,7 @@ func main() {
 			MaxBodyBytes:       cfg.MaxBodyBytes,
 			AllowHTTP:          cfg.AllowHTTP,
 			ExpectedPolicyHash: policyHash(cfg.AllowedDomains, cfg.AllowedMethods, cfg.AllowedCIDRs),
+			CACertPath:         cfg.CACertPath,
 		})
 		if err != nil {
 			if ferr, ok := err.(*fetch.Error); ok {
@@ -147,6 +149,7 @@ func loadConfig() Config {
 		AllowedDomains:   envListOr("GK_EGRESS_ALLOWED_DOMAINS", "example.com,mcp-server"),
 		AllowedMethods:   envListOr("GK_EGRESS_ALLOWED_METHODS", "GET"),
 		AllowedCIDRs:     envListOr("GK_EGRESS_ALLOWED_CIDRS", ""),
+		CACertPath:       envOr("GK_EGRESS_CA_CERT_PATH", ""),
 	}
 }
 

@@ -96,6 +96,7 @@ Enforcement does not rely on prompt instructions.
 
 - Policy decides `ALLOW` / `ASK` / `DENY` / `BLOCKED`.
 - Tokens only satisfy `ASK`; they never override `DENY`/`BLOCKED`.
+- Trifecta escalation is monotone and can raise eligible `ALLOW` actions to `ASK` with reason `trifecta_escalation`.
 - Runner enforces allowlisted argv0, escape-binary block, symlink-safe FS, bounded decode, timeout and output caps.
 - Runner exec endpoints require `X-Gatekeeper-Runner-Token`.
 
@@ -110,6 +111,7 @@ PR6 uses stable snake_case reason enums for net.fetch-related rejections:
 - Request-body limit: `net_fetch_body_too_large`
 - Egress runtime enforcement: `egress_denied`, `egress_policy_drift`
 - Scoped capability monotonicity: `capability_escalation`
+- Trifecta post-policy escalation: `trifecta_escalation`
 
 ## Appendix
 
