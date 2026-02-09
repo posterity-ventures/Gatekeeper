@@ -19,8 +19,10 @@ import (
 	"gatekeeper/api/internal/ratelimit"
 	"gatekeeper/api/internal/runner"
 	"gatekeeper/api/internal/tokens"
+	"gatekeeper/api/internal/trifecta"
 
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 )
 
 func newTestServer(t *testing.T, cfg Config) *Server {
@@ -45,6 +47,7 @@ func newTestServer(t *testing.T, cfg Config) *Server {
 		approvalSigner: approvals.NewSigner("test-approval-secret"),
 		events:         events.NewHub(),
 		metrics:        metrics,
+		trifecta:       trifecta.New(),
 		engine:         engine,
 		meta:           policy.RulepackMetadata{Version: "test", Channel: "dev"},
 		rateLimiter:    ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst),
@@ -752,6 +755,107 @@ func TestHandleApproveRejectsCapabilityEscalation(t *testing.T) {
 	}
 	if resp["reason"] != reasonCapabilityEscalation {
 		t.Fatalf("expected reason %q, got %q", reasonCapabilityEscalation, resp["reason"])
+	}
+}
+
+func TestHandleSubmitTrifectaEscalatesAllowToAsk(t *testing.T) {
+	cfg := Config{
+		MaxRequestBytes: 256 * 1024,
+		MaxFsWriteBytes: 64 * 1024,
+		RateLimitRPS:    100,
+		RateLimitBurst:  100,
+	}
+	s := newTestServer(t, cfg)
+	s.engine = &policy.Engine{Config: policy.PolicyConfig{}}
+	s.engine.Config.Allow.ShellExec.Argv0 = []string{"curl"}
+	s.engine.Config.Blocked.EscapeBinaries = []string{}
+	s.engine.Config.Blocked.ShellExecArgv0 = []string{}
+
+	sessionID := "trifecta-session"
+	s.trifecta.Record(sessionID, trifecta.LegPrivateData)
+	s.trifecta.Record(sessionID, trifecta.LegUntrustedContent)
+
+	action := model.Action{
+		Tool:      "shell.exec",
+		Argv:      []string{"curl", "https://example.com"},
+		SessionID: sessionID,
+		AgentID:   "a1",
+	}
+	body, _ := json.Marshal(action)
+	req := httptest.NewRequest(http.MethodPost, "/v1/actions/submit", bytes.NewBuffer(body))
+	rr := httptest.NewRecorder()
+	s.handleSubmit(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+	var resp struct {
+		Decision string   `json:"decision"`
+		Risk     string   `json:"risk"`
+		Reason   string   `json:"reason"`
+		RuleHits []string `json:"rule_hits"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if resp.Decision != "ASK" {
+		t.Fatalf("expected decision ASK, got %s", resp.Decision)
+	}
+	if resp.Risk != "DISRUPTIVE" {
+		t.Fatalf("expected risk DISRUPTIVE, got %s", resp.Risk)
+	}
+	if resp.Reason != reasonTrifectaEscalation {
+		t.Fatalf("expected reason %q, got %q", reasonTrifectaEscalation, resp.Reason)
+	}
+	if len(resp.RuleHits) == 0 || resp.RuleHits[len(resp.RuleHits)-1] != reasonTrifectaEscalation {
+		t.Fatalf("expected trifecta rule hit, got %v", resp.RuleHits)
+	}
+
+	metric := &dto.Metric{}
+	if err := s.metrics.TrifectaEscalationsTotal.WithLabelValues("shell").Write(metric); err != nil {
+		t.Fatalf("metric write failed: %v", err)
+	}
+	if got := metric.GetCounter().GetValue(); got != 1 {
+		t.Fatalf("expected trifecta escalation metric=1, got %.0f", got)
+	}
+}
+
+func TestHandleSubmitTrifectaDoesNotWeakenDeny(t *testing.T) {
+	cfg := Config{
+		MaxRequestBytes: 256 * 1024,
+		MaxFsWriteBytes: 64 * 1024,
+		RateLimitRPS:    100,
+		RateLimitBurst:  100,
+	}
+	s := newTestServer(t, cfg)
+	sessionID := "trifecta-deny"
+	s.trifecta.Record(sessionID, trifecta.LegPrivateData)
+	s.trifecta.Record(sessionID, trifecta.LegUntrustedContent)
+
+	action := model.Action{
+		Tool:      "shell.exec",
+		Argv:      []string{"bash", "-c", "echo pwned"},
+		SessionID: sessionID,
+		AgentID:   "a1",
+	}
+	body, _ := json.Marshal(action)
+	req := httptest.NewRequest(http.MethodPost, "/v1/actions/submit", bytes.NewBuffer(body))
+	rr := httptest.NewRecorder()
+	s.handleSubmit(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+	var resp struct {
+		Decision string `json:"decision"`
+		Reason   string `json:"reason"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if resp.Decision != "DENY" {
+		t.Fatalf("expected DENY decision, got %s", resp.Decision)
+	}
+	if resp.Reason == reasonTrifectaEscalation {
+		t.Fatalf("expected deny reason to remain policy-driven, got %s", resp.Reason)
 	}
 }
 

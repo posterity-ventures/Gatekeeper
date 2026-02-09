@@ -54,6 +54,19 @@ scripts/test_verify_audit_chain.sh
 - API and egress-proxy exchange a deterministic policy hash for `net.fetch`.
 - Hash mismatch is treated as drift and fails closed (`egress_policy_drift`).
 - Requests outside allowlisted domains/methods/CIDRs are denied (`egress_denied`).
+- Private network destinations are blocked by default and require explicit policy CIDR allowance.
+- Internal TLS endpoints can be trusted via `GK_EGRESS_CA_CERT_PATH` (custom root CA bundle).
+
+## Trifecta Escalation Guard
+
+- Gatekeeper tracks session legs for:
+  - private data access (`fs.read` success)
+  - untrusted content exposure (`net.fetch` success)
+  - exfiltration vector presence (for example `net.fetch` with body/unsafe method, or network-capable `shell.exec`)
+- When an exfiltration action arrives and all three legs are active, Gatekeeper escalates `ALLOW` to `ASK` with reason `trifecta_escalation`.
+- Escalation is monotone and policy-safe:
+  - it never weakens `DENY`/`BLOCKED`
+  - tokens can only satisfy the resulting `ASK`, consistent with existing semantics.
 
 ## Rotate Dev Secret
 

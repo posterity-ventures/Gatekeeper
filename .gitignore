@@ -13,3 +13,4 @@ bin/
 STATUS.md
 hello.txt
 .github/pr/
+scripts/trifecta-fixture/certs/

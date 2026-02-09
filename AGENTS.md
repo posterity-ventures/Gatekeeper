@@ -6,6 +6,7 @@ It normalizes tool actions, evaluates policy, gates disruptive actions behind ap
 
 ## Core invariants (must not break)
 - Policy is the source of truth. Tokens only satisfy ASK decisions; they must never override DENY/BLOCKED.
+- Trifecta escalation is monotone: it may strengthen `ALLOW` to `ASK` for exfiltration actions, and must never weaken `DENY`/`BLOCKED`.
 - Runner is a second line of defense:
   - strict allowed_argv0 enforcement
   - escape binary hard-block
@@ -47,6 +48,20 @@ It normalizes tool actions, evaluates policy, gates disruptive actions behind ap
 - Provide deterministic scripts:
   - `scripts/demo_mcp.sh` (may include an interactive approval step)
   - `scripts/test_mcp_integration.sh` (CI-safe: no interactive steps)
+
+## Execution protocol
+- Start substantial work with a milestone plan that includes: goal, definition-of-done, and key risks.
+- Execute milestones sequentially and continue automatically until definition-of-done is met (do not pause between milestones unless blocked).
+- After each milestone, update `STATUS.md` with:
+  - what changed
+  - exact validation commands
+  - next steps
+- If required inputs are missing, do not guess. Mark `BLOCKED` and list the minimal missing artifacts needed to proceed.
+
+## Decision and validation protocol
+- For each non-trivial decision, present 3 viable options, choose one, and justify the choice.
+- Then implement and validate the choice with tests and/or benchmarks.
+- If validation cannot be executed, explicitly mark the result as `untrusted` until validated.
 
 ## Documentation expectations
 - Maintain `docs/SECURITY_POSTURE.md`.

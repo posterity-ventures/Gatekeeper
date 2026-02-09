@@ -19,6 +19,7 @@ runner with audit and metrics.
 
 - Deterministic decisions per action: `ALLOW`, `ASK`, `DENY`, `BLOCKED`.
 - Approval to scoped-capability-token flow for disruptive actions.
+- Monotone trifecta escalation that upgrades risky exfiltration paths from `ALLOW` to `ASK`.
 - Sandbox runner isolation as a second line of defense.
 - Audit events and metrics for operational visibility.
 
@@ -172,6 +173,7 @@ scripts/test_preview_sdk_install.sh
 scripts/test_verify_audit_chain.sh
 scripts/test_net_fetch_policy.sh
 scripts/test_egress_drift_failclosed.sh
+scripts/test_reference_agent_trifecta_e2e.sh
 ```
 
 ## Contributing And Roadmap

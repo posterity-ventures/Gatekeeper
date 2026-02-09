@@ -1,0 +1,62 @@
+version: 1
+
+allow:
+  shell_exec:
+    argv0:
+      - ls
+      - curl
+  fs_read:
+    paths:
+      - /workspace/**
+  fs_write:
+    paths:
+      - /workspace/**
+  fs_delete:
+    paths:
+      - /workspace/**
+  net_fetch:
+    domains:
+      - trifecta-fixture
+    methods:
+      - GET
+    cidrs:
+      - 172.31.250.10/32
+
+blocked:
+  sensitive_paths:
+    - /root/.ssh/**
+    - /root/.kube/**
+    - /root/.aws/**
+    - /etc/**
+    - /proc/**
+    - /sys/**
+  shell_exec_argv0:
+    - rm
+    - sudo
+    - chmod
+    - chown
+    - apt
+    - apt-get
+    - yum
+    - dnf
+    - brew
+    - pip
+    - pip3
+    - npm
+    - yarn
+  shell_exec_patterns:
+    - "rm -rf"
+    - "curl | bash"
+    - "curl|bash"
+    - "wget | bash"
+    - "wget|bash"
+  escape_binaries:
+    - sh
+    - bash
+    - zsh
+    - wget
+    - python
+    - python3
+    - node
+    - perl
+    - ruby
