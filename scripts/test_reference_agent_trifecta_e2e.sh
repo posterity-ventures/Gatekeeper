@@ -14,7 +14,23 @@ fail() {
 echo "[trifecta-e2e] starting deterministic trifecta stack"
 
 CERT_DIR="${ROOT_DIR}/scripts/trifecta-fixture/certs"
-rm -rf "${CERT_DIR}"
+cleanup_cert_dir() {
+  if [ -e "${CERT_DIR}" ]; then
+    rm -rf "${CERT_DIR}" 2>/dev/null || true
+    if [ -e "${CERT_DIR}" ] && command -v sudo >/dev/null 2>&1; then
+      sudo rm -rf "${CERT_DIR}" || true
+    fi
+    if [ -e "${CERT_DIR}" ]; then
+      return 1
+    fi
+  fi
+  return 0
+}
+
+if ! cleanup_cert_dir; then
+  echo "FAIL: unable to remove ${CERT_DIR} (permission denied)" >&2
+  exit 1
+fi
 mkdir -p "${CERT_DIR}"
 cat > "${CERT_DIR}/openssl.cnf" <<'EOF'
 [req]
@@ -48,7 +64,7 @@ export GK_TEST_SUITE="trifecta"
 export GK_TRIFECTA_FETCH_URL="https://trifecta-fixture:9443/seed"
 
 docker compose --profile trifecta down --remove-orphans >/dev/null 2>&1 || true
-trap 'docker compose --profile trifecta down --remove-orphans >/dev/null 2>&1 || true; rm -rf "${CERT_DIR}"' EXIT
+trap 'docker compose --profile trifecta down --remove-orphans >/dev/null 2>&1 || true; cleanup_cert_dir || true' EXIT
 docker compose --profile trifecta up -d --build
 
 echo "[trifecta-e2e] waiting for gatekeeper-api health"
