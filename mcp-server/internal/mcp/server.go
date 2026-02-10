@@ -6,17 +6,17 @@ import (
 	"net/http"
 )
 
-type gatekeeperClient interface {
+type GatekeeperClient interface {
 	SubmitAction(ctx context.Context, action Action, token string) (*SubmitResponse, error)
 	ListTokens(ctx context.Context, sessionID string) ([]TokenInfo, error)
 	GetApproval(ctx context.Context, approvalID string) (*ApprovalInfo, error)
 }
 
 type Server struct {
-	client gatekeeperClient
+	client GatekeeperClient
 }
 
-func NewServer(client gatekeeperClient) *Server {
+func NewServer(client GatekeeperClient) *Server {
 	return &Server{client: client}
 }
 

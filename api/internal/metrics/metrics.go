@@ -16,6 +16,9 @@ type Metrics struct {
 	ApprovalLatencySeconds *prometheus.HistogramVec
 	RejectionsTotal        *prometheus.CounterVec
 	RateLimitedTotal       *prometheus.CounterVec
+	BudgetConsumedUSD      prometheus.Gauge
+	BudgetRemainingPercent prometheus.Gauge
+	BudgetExceededTotal    prometheus.Counter
 }
 
 func New(reg *prometheus.Registry) *Metrics {
@@ -59,6 +62,18 @@ func New(reg *prometheus.Registry) *Metrics {
 			Help:    "Approval latency by decision.",
 			Buckets: prometheus.DefBuckets,
 		}, []string{"decision"}),
+		BudgetConsumedUSD: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "gk_budget_consumed_usd",
+			Help: "Total budget consumed in USD.",
+		}),
+		BudgetRemainingPercent: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "gk_budget_remaining_percent",
+			Help: "Budget remaining as percentage.",
+		}),
+		BudgetExceededTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "gk_budget_exceeded_total",
+			Help: "Total budget exceeded events.",
+		}),
 	}
 
 	reg.MustRegister(
@@ -71,6 +86,9 @@ func New(reg *prometheus.Registry) *Metrics {
 		m.RejectionsTotal,
 		m.RateLimitedTotal,
 		m.ApprovalLatencySeconds,
+		m.BudgetConsumedUSD,
+		m.BudgetRemainingPercent,
+		m.BudgetExceededTotal,
 	)
 
 	return m

@@ -26,6 +26,7 @@ import (
 	"gatekeeper/api/internal/policy"
 	"gatekeeper/api/internal/ratelimit"
 	"gatekeeper/api/internal/runner"
+	"gatekeeper/api/internal/sessions"
 	"gatekeeper/api/internal/tokens"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -74,6 +75,7 @@ type Server struct {
 	approvalSigner *approvals.Signer
 	events         *events.Hub
 	metrics        *metrics.Metrics
+	sessions       *sessions.Store
 
 	policyMu    sync.RWMutex
 	engine      *policy.Engine
@@ -121,6 +123,7 @@ func main() {
 		approvalSigner: approvals.NewSigner(cfg.ApprovalSigningSecret),
 		events:         events.NewHub(),
 		metrics:        metrics,
+		sessions:       sessions.NewStore(),
 		engine:         engine,
 		meta:           loadResult.Metadata,
 		rateLimiter:    ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst),
@@ -251,7 +254,12 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	startEval := time.Now()
-	result := s.getEngine().Evaluate(action)
+	sessionCaps := s.sessions.GetCapabilities(action.SessionID)
+	result := s.getEngine().EvaluateWithContext(action, sessionCaps)
+	// Record capabilities from this action in the session store
+	for _, cap := range policy.ClassifyCapabilities(action) {
+		s.sessions.Record(action.SessionID, cap, action.Tool, action.Path+action.URL)
+	}
 	s.metrics.PolicyEvalSeconds.Observe(time.Since(startEval).Seconds())
 
 	decision := result.Decision

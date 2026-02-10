@@ -23,6 +23,8 @@ const (
 
 var workspaceRoot = "/workspace"
 
+func SetWorkspaceRoot(path string) { workspaceRoot = path }
+
 const (
 	reasonInvalidPath                   = "invalid_path"
 	reasonOutsideWorkspace              = "outside_workspace"
@@ -252,6 +254,187 @@ func decodeBase64Limited(input string, maxBytes int) ([]byte, error) {
 		return nil, errors.New(reasonFsWritePayloadTooLarge)
 	}
 	return payload, nil
+}
+
+// GitCommitRequest describes a git commit operation.
+type GitCommitRequest struct {
+	Files   []string `json:"files"`
+	Message string   `json:"message"`
+}
+
+// GitCommitResponse is the result of a git commit.
+type GitCommitResponse struct {
+	Stdout     string `json:"stdout"`
+	Stderr     string `json:"stderr"`
+	ExitCode   int    `json:"exit_code"`
+	DurationMs int64  `json:"duration_ms"`
+}
+
+// GitPushRequest describes a git push operation.
+type GitPushRequest struct {
+	Branch          string   `json:"branch"`
+	BlockedBranches []string `json:"blocked_branches,omitempty"`
+}
+
+// GitPushResponse is the result of a git push.
+type GitPushResponse struct {
+	Stdout     string `json:"stdout"`
+	Stderr     string `json:"stderr"`
+	ExitCode   int    `json:"exit_code"`
+	DurationMs int64  `json:"duration_ms"`
+}
+
+// GitPRRequest describes a pull request creation.
+type GitPRRequest struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	Base  string `json:"base"`
+}
+
+// GitPRResponse is the result of a PR creation.
+type GitPRResponse struct {
+	Stdout     string `json:"stdout"`
+	Stderr     string `json:"stderr"`
+	ExitCode   int    `json:"exit_code"`
+	DurationMs int64  `json:"duration_ms"`
+	PRURL      string `json:"pr_url,omitempty"`
+}
+
+// RunGitCommit executes git add + git commit inside the workspace.
+func RunGitCommit(req GitCommitRequest) (*GitCommitResponse, error) {
+	if req.Message == "" {
+		return nil, errors.New("commit message required")
+	}
+	start := time.Now()
+
+	// Stage files
+	if len(req.Files) > 0 {
+		addArgs := append([]string{"add", "--"}, req.Files...)
+		addCmd := exec.Command("git", addArgs...)
+		addCmd.Dir = workspaceRoot
+		if out, err := addCmd.CombinedOutput(); err != nil {
+			return &GitCommitResponse{
+				Stderr:     string(out),
+				ExitCode:   exitCodeFrom(err),
+				DurationMs: time.Since(start).Milliseconds(),
+			}, nil
+		}
+	}
+
+	// Commit
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	commitCmd := exec.CommandContext(ctx, "git", "commit", "-m", req.Message)
+	commitCmd.Dir = workspaceRoot
+
+	stdoutBuf := newLimitedBuffer(defaultMaxOutputBytes)
+	stderrBuf := newLimitedBuffer(defaultMaxOutputBytes)
+	commitCmd.Stdout = stdoutBuf
+	commitCmd.Stderr = stderrBuf
+
+	err := commitCmd.Run()
+	exitCode := 0
+	if err != nil {
+		exitCode = exitCodeFrom(err)
+	}
+
+	return &GitCommitResponse{
+		Stdout:     stdoutBuf.String(),
+		Stderr:     stderrBuf.String(),
+		ExitCode:   exitCode,
+		DurationMs: time.Since(start).Milliseconds(),
+	}, nil
+}
+
+// RunGitPush executes git push inside the workspace.
+func RunGitPush(req GitPushRequest) (*GitPushResponse, error) {
+	branch := req.Branch
+	if branch == "" {
+		branch = "HEAD"
+	}
+	for _, blocked := range req.BlockedBranches {
+		if strings.EqualFold(blocked, branch) {
+			return &GitPushResponse{
+				Stderr:   fmt.Sprintf("branch %q is blocked", branch),
+				ExitCode: 1,
+			}, nil
+		}
+	}
+
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	args := []string{"push", "origin"}
+	if branch != "HEAD" {
+		args = append(args, branch)
+	}
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = workspaceRoot
+
+	stdoutBuf := newLimitedBuffer(defaultMaxOutputBytes)
+	stderrBuf := newLimitedBuffer(defaultMaxOutputBytes)
+	cmd.Stdout = stdoutBuf
+	cmd.Stderr = stderrBuf
+
+	err := cmd.Run()
+	exitCode := 0
+	if err != nil {
+		exitCode = exitCodeFrom(err)
+	}
+
+	return &GitPushResponse{
+		Stdout:     stdoutBuf.String(),
+		Stderr:     stderrBuf.String(),
+		ExitCode:   exitCode,
+		DurationMs: time.Since(start).Milliseconds(),
+	}, nil
+}
+
+// RunGitPR creates a pull request using the gh CLI.
+func RunGitPR(req GitPRRequest) (*GitPRResponse, error) {
+	if req.Title == "" {
+		return nil, errors.New("PR title required")
+	}
+
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	args := []string{"pr", "create", "--title", req.Title, "--body", req.Body}
+	if req.Base != "" {
+		args = append(args, "--base", req.Base)
+	}
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd.Dir = workspaceRoot
+
+	stdoutBuf := newLimitedBuffer(defaultMaxOutputBytes)
+	stderrBuf := newLimitedBuffer(defaultMaxOutputBytes)
+	cmd.Stdout = stdoutBuf
+	cmd.Stderr = stderrBuf
+
+	err := cmd.Run()
+	exitCode := 0
+	if err != nil {
+		exitCode = exitCodeFrom(err)
+	}
+
+	prURL := strings.TrimSpace(stdoutBuf.String())
+
+	return &GitPRResponse{
+		Stdout:     stdoutBuf.String(),
+		Stderr:     stderrBuf.String(),
+		ExitCode:   exitCode,
+		DurationMs: time.Since(start).Milliseconds(),
+		PRURL:      prURL,
+	}, nil
+}
+
+func exitCodeFrom(err error) int {
+	if exitErr, ok := err.(*exec.ExitError); ok {
+		return exitErr.ExitCode()
+	}
+	return -1
 }
 
 func isEscapeBinary(argv0 string) bool {

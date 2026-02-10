@@ -18,6 +18,7 @@ import (
 	"gatekeeper/api/internal/policy"
 	"gatekeeper/api/internal/ratelimit"
 	"gatekeeper/api/internal/runner"
+	"gatekeeper/api/internal/sessions"
 	"gatekeeper/api/internal/tokens"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -48,6 +49,7 @@ func newTestServer(t *testing.T, cfg Config) *Server {
 		engine:         engine,
 		meta:           policy.RulepackMetadata{Version: "test", Channel: "dev"},
 		rateLimiter:    ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst),
+		sessions:       sessions.NewStore(),
 	}
 }
 

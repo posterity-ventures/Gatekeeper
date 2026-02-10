@@ -1,0 +1,381 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"gatekeeper/api/internal/advisories"
+	"gatekeeper/api/internal/approvals"
+	"gatekeeper/api/internal/audit"
+	"gatekeeper/api/internal/budget"
+	"gatekeeper/api/internal/events"
+	"gatekeeper/api/internal/injection"
+	"gatekeeper/api/internal/mcpproxy"
+	"gatekeeper/api/internal/metrics"
+	"gatekeeper/api/internal/policy"
+	"gatekeeper/api/internal/profiles"
+	"gatekeeper/api/internal/quickrules"
+	"gatekeeper/api/internal/ratelimit"
+	"gatekeeper/api/internal/sessions"
+	"gatekeeper/api/internal/tokens"
+	"gatekeeper/api/internal/webhooks"
+	runnerExec "gatekeeper/runner/exec"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+)
+
+type Config struct {
+	Addr            string
+	RulepackDir     string
+	PubKeyPath      string
+	AuditPath       string
+	Workspace       string
+	ApprovalSecret  string
+	SandboxMode     string
+	UnsafeDevMode   bool
+	MaxRequestBytes int64
+	MaxFsWriteBytes int
+	RateLimitRPS    float64
+	RateLimitBurst  int
+	ProfileName     string
+	ProfileFile     string
+	WebhookURL      string
+	WebhookSecret   string
+	AdvisoriesPath  string
+	MCPUpstream     string
+}
+
+func main() {
+	// Check if launched as sandbox child process
+	if len(os.Args) >= 2 && os.Args[1] == "--sandbox-child" {
+		runSandboxChild()
+		return
+	}
+
+	cfg := loadConfig()
+
+	runnerExec.SetWorkspaceRoot(cfg.Workspace)
+
+	// Resolve profile if specified
+	var activeProfile *profiles.Profile
+	var engine *policy.Engine
+	var meta policy.RulepackMetadata
+
+	if cfg.ProfileName != "" {
+		var p *profiles.Profile
+		var pErr error
+		if cfg.ProfileFile != "" {
+			p, pErr = profiles.LoadProfileFile(cfg.ProfileFile)
+		} else {
+			p, pErr = profiles.Resolve(cfg.ProfileName)
+		}
+		if pErr != nil {
+			log.Fatalf("profile load failed: %v", pErr)
+		}
+		activeProfile = p
+		policyCfg := profiles.ProfileToPolicyConfig(*p)
+		engine = &policy.Engine{Config: policyCfg}
+		log.Printf("Profile: %s", p.Name)
+		log.Printf("  Info: %s", p.Description)
+	} else {
+		loadResult, loadErr := policy.LoadRulepack(cfg.RulepackDir, cfg.PubKeyPath, cfg.UnsafeDevMode)
+		if loadErr != nil {
+			log.Fatalf("policy load failed: %v", loadErr)
+		}
+		engine = &policy.Engine{Config: loadResult.Config}
+		meta = loadResult.Metadata
+	}
+
+	auditLogger, err := audit.New(cfg.AuditPath)
+	if err != nil {
+		log.Fatalf("audit logger error: %v", err)
+	}
+
+	reg := prometheus.NewRegistry()
+	m := metrics.New(reg)
+
+	sandboxMode := detectSandboxMode(cfg.SandboxMode)
+
+	budgets := budget.NewStore()
+	scanner := injection.NewScanner()
+
+	// Webhooks
+	var wh *webhooks.Dispatcher
+	if cfg.WebhookURL != "" {
+		whCfgs := []webhooks.Config{{
+			URL:    cfg.WebhookURL,
+			Secret: cfg.WebhookSecret,
+		}}
+		wh = webhooks.New(whCfgs)
+	}
+
+	// Advisories
+	advStore := advisories.NewStore()
+	if cfg.AdvisoriesPath != "" {
+		if err := advStore.Load(cfg.AdvisoriesPath); err != nil {
+			log.Printf("warning: could not load advisories from %s: %v", cfg.AdvisoriesPath, err)
+		} else {
+			log.Printf("Loaded %d advisories from %s", advStore.Count(), cfg.AdvisoriesPath)
+		}
+	}
+
+	eventsHub := events.NewHub()
+	sessStore := sessions.NewStore()
+
+	server := &UnifiedServer{
+		cfg:            cfg,
+		approvals:      approvals.NewStore(),
+		tokens:         tokens.NewStore(),
+		audit:          auditLogger,
+		approvalSigner: approvals.NewSigner(cfg.ApprovalSecret),
+		events:         eventsHub,
+		metrics:        m,
+		sessions:       sessStore,
+		engine:         engine,
+		meta:           meta,
+		rateLimiter:    ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst),
+		sandboxMode:    sandboxMode,
+		activeProfile:  activeProfile,
+		budgets:        budgets,
+		scanner:        scanner,
+		wh:             wh,
+		advStore:       advStore,
+		quickRules:     quickrules.NewStore(),
+	}
+	server.emit("ruleset_loaded", map[string]any{"metadata": meta})
+
+	// MCP: either proxy mode or local adapter
+	var mcpHandler http.Handler
+	if cfg.MCPUpstream != "" {
+		proxy, proxyErr := mcpproxy.New(cfg.MCPUpstream, engine, auditLogger, scanner, sessStore, eventsHub)
+		if proxyErr != nil {
+			log.Fatalf("MCP proxy init failed: %v", proxyErr)
+		}
+		mcpHandler = proxy
+		log.Printf("MCP Mode: proxy -> %s", cfg.MCPUpstream)
+	} else {
+		mcpAdapter := &MCPAdapter{server: server}
+		mcpHandler = newMCPServer(mcpAdapter)
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", mcpHandler)
+	mux.HandleFunc("/v1/actions/submit", server.handleSubmit)
+	mux.HandleFunc("/v1/approvals/pending", server.handlePendingApprovals)
+	mux.HandleFunc("/v1/approvals/", server.handleApprovalDecision)
+	mux.HandleFunc("/v1/tokens/validate", server.handleTokenValidate)
+	mux.HandleFunc("/v1/tokens/active", server.handleTokensActive)
+	mux.HandleFunc("/v1/events", server.handleEvents)
+	mux.HandleFunc("/v1/rulesets", server.handleRulesets)
+	mux.HandleFunc("/v1/rulesets/reload", server.handleRulesetsReload)
+	mux.HandleFunc("/v1/profile", server.handleProfile)
+	mux.HandleFunc("/v1/profiles", server.handleProfiles)
+	mux.HandleFunc("/v1/budget", server.handleBudget)
+	mux.HandleFunc("/v1/budget/record", server.handleBudgetRecord)
+	mux.HandleFunc("/v1/sessions/exposure", server.handleSessionsExposure)
+	mux.HandleFunc("/v1/sessions/", server.handleSessionExposure)
+	mux.HandleFunc("/v1/audit/verify", server.handleAuditVerify)
+	mux.HandleFunc("/v1/audit/export", server.handleAuditExport)
+	mux.HandleFunc("/v1/audit/tail", server.handleAuditTail)
+	mux.HandleFunc("/v1/advisories", server.handleAdvisories)
+	mux.HandleFunc("/v1/rules/quick", server.handleQuickRules)
+	mux.HandleFunc("/v1/approvals/bulk", server.handleBulkApprovalAction)
+	mux.HandleFunc("/healthz", server.handleHealthz)
+	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+	mux.Handle("/ui/", http.StripPrefix("/ui/", http.FileServer(http.FS(uiFS))))
+
+	log.Printf("gatekeeper-unified listening on %s", cfg.Addr)
+	if activeProfile != nil {
+		log.Printf("  Profile:   %s", activeProfile.Name)
+		log.Printf("  Info:      %s", activeProfile.Description)
+		if activeProfile.Budget.MaxCostUSD > 0 {
+			log.Printf("  Budget:    $%.2f max per session", activeProfile.Budget.MaxCostUSD)
+		}
+	}
+	log.Printf("  MCP:       %s/mcp", cfg.Addr)
+	log.Printf("  UI:        %s/ui/", cfg.Addr)
+	log.Printf("  Sandbox:   %s", sandboxMode)
+	log.Printf("  Workspace: %s", cfg.Workspace)
+	if err := http.ListenAndServe(cfg.Addr, withCORS(mux)); err != nil {
+		log.Fatalf("server error: %v", err)
+	}
+}
+
+func runSandboxChild() {
+	var req SandboxRequest
+	if err := json.NewDecoder(os.Stdin).Decode(&req); err != nil {
+		fmt.Fprintf(os.Stderr, "decode error: %v\n", err)
+		os.Exit(1)
+	}
+	runnerExec.SetWorkspaceRoot(req.Workspace)
+
+	var resp SandboxResponse
+	switch req.Op {
+	case "shell":
+		result, err := runnerExec.RunShell(runnerExec.ShellRequest{
+			Argv:           req.Argv,
+			TimeoutSeconds: req.TimeoutSeconds,
+			MaxOutputBytes: req.MaxOutputBytes,
+			AllowedArgv0:   req.AllowedArgv0,
+		})
+		if err != nil {
+			resp.Error = err.Error()
+		} else {
+			resp.Shell = result
+		}
+	case "fs":
+		result, err := runnerExec.RunFs(runnerExec.FsRequest{
+			Op:      req.FsOp,
+			Path:    req.Path,
+			DataB64: req.DataB64,
+		})
+		if err != nil {
+			resp.Error = err.Error()
+		} else {
+			resp.Fs = result
+		}
+	case "git.commit":
+		result, err := runnerExec.RunGitCommit(runnerExec.GitCommitRequest{
+			Files:   req.GitFiles,
+			Message: req.GitMessage,
+		})
+		if err != nil {
+			resp.Error = err.Error()
+		} else {
+			resp.GitCommit = result
+		}
+	case "git.push":
+		result, err := runnerExec.RunGitPush(runnerExec.GitPushRequest{
+			Branch:          req.GitBranch,
+			BlockedBranches: req.GitBlockedBranch,
+		})
+		if err != nil {
+			resp.Error = err.Error()
+		} else {
+			resp.GitPush = result
+		}
+	case "git.pr":
+		result, err := runnerExec.RunGitPR(runnerExec.GitPRRequest{
+			Title: req.GitPRTitle,
+			Body:  req.GitPRBody,
+			Base:  req.GitPRBase,
+		})
+		if err != nil {
+			resp.Error = err.Error()
+		} else {
+			resp.GitPR = result
+		}
+	default:
+		resp.Error = "unknown op"
+	}
+
+	if err := json.NewEncoder(os.Stdout).Encode(resp); err != nil {
+		fmt.Fprintf(os.Stderr, "encode error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func loadConfig() Config {
+	secret := envOr("GKU_APPROVAL_SECRET", "")
+	if secret == "" {
+		buf := make([]byte, 32)
+		_, _ = rand.Read(buf)
+		secret = hex.EncodeToString(buf)
+	}
+	return Config{
+		Addr:            envOr("GKU_ADDR", ":8080"),
+		RulepackDir:     envOr("GKU_RULEPACK_DIR", "./rulepacks/default"),
+		PubKeyPath:      envOr("GKU_PUBKEY_PATH", "./rulepacks/dev-pubkey/public.pem"),
+		AuditPath:       envOr("GKU_AUDIT_PATH", "./audit.jsonl"),
+		Workspace:       envOr("GKU_WORKSPACE", "./workspace"),
+		ApprovalSecret:  secret,
+		SandboxMode:     envOr("GKU_SANDBOX_MODE", "auto"),
+		UnsafeDevMode:   envOr("GKU_UNSAFE_DEV_MODE", "") == "1",
+		MaxRequestBytes: envInt64Or("GKU_MAX_REQUEST_BYTES", 256*1024),
+		MaxFsWriteBytes: envIntOr("GKU_MAX_FS_WRITE_BYTES", 64*1024),
+		RateLimitRPS:    envFloatOr("GKU_RL_RPS", 5.0),
+		RateLimitBurst:  envIntOr("GKU_RL_BURST", 20),
+		ProfileName:     envOr("GKU_PROFILE", ""),
+		ProfileFile:     envOr("GKU_PROFILE_FILE", ""),
+		WebhookURL:      envOr("GKU_WEBHOOK_URL", ""),
+		WebhookSecret:   envOr("GKU_WEBHOOK_SECRET", ""),
+		AdvisoriesPath:  envOr("GKU_ADVISORIES_PATH", ""),
+		MCPUpstream:     envOr("GKU_MCP_UPSTREAM", ""),
+	}
+}
+
+func envOr(key, fallback string) string {
+	val := os.Getenv(key)
+	if val == "" {
+		return fallback
+	}
+	return val
+}
+
+func envIntOr(key string, fallback int) int {
+	val := strings.TrimSpace(os.Getenv(key))
+	if val == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(val)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func envInt64Or(key string, fallback int64) int64 {
+	val := strings.TrimSpace(os.Getenv(key))
+	if val == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseInt(val, 10, 64)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func envFloatOr(key string, fallback float64) float64 {
+	val := strings.TrimSpace(os.Getenv(key))
+	if val == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseFloat(val, 64)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-GK-Token")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func detectSandboxMode(mode string) string {
+	if mode != "auto" && mode != "" {
+		return mode
+	}
+	return detectPlatformSandbox()
+}
+
+// Ensure time import is used via loadConfig's usage.
+var _ = time.Now

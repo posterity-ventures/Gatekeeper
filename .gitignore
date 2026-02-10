@@ -10,6 +10,8 @@ bin/
 /rulepacks/dev-pubkey/private_key
 /rulepacks/dev-pubkey/key.pem
 .gocache/
+/gatekeeper
+/gatekeeper-unified
 STATUS.md
 hello.txt
 .github/pr/

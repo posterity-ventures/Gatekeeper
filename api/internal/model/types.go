@@ -19,6 +19,13 @@ type Action struct {
 	BodyB64   string            `json:"body_b64,omitempty"`
 	SessionID string            `json:"session_id"`
 	AgentID   string            `json:"agent_id"`
+	// Git operation fields
+	CommitMessage string   `json:"commit_message,omitempty"`
+	Branch        string   `json:"branch,omitempty"`
+	Files         []string `json:"files,omitempty"`
+	PRTitle       string   `json:"pr_title,omitempty"`
+	PRBody        string   `json:"pr_body,omitempty"`
+	PRBase        string   `json:"pr_base,omitempty"`
 }
 
 func NormalizeAction(a Action) Action {
@@ -35,6 +42,11 @@ func NormalizeAction(a Action) Action {
 	}
 	a.SessionID = strings.TrimSpace(a.SessionID)
 	a.AgentID = strings.TrimSpace(a.AgentID)
+	a.CommitMessage = strings.TrimSpace(a.CommitMessage)
+	a.Branch = strings.TrimSpace(a.Branch)
+	a.PRTitle = strings.TrimSpace(a.PRTitle)
+	a.PRBody = strings.TrimSpace(a.PRBody)
+	a.PRBase = strings.TrimSpace(a.PRBase)
 	return a
 }
 
