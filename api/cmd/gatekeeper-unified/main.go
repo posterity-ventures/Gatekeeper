@@ -61,8 +61,40 @@ func main() {
 		return
 	}
 
+	if len(os.Args) >= 2 && os.Args[1] == "run" {
+		if err := runAgent(os.Args[2:]); err != nil {
+			log.Fatalf("gatekeeper run: %v", err)
+		}
+		return
+	}
+
 	cfg := loadConfig()
 
+	server, handler, err := buildServer(cfg)
+	if err != nil {
+		log.Fatalf("server build failed: %v", err)
+	}
+
+	log.Printf("gatekeeper-unified listening on %s", cfg.Addr)
+	if server.activeProfile != nil {
+		log.Printf("  Profile:   %s", server.activeProfile.Name)
+		log.Printf("  Info:      %s", server.activeProfile.Description)
+		if server.activeProfile.Budget.MaxCostUSD > 0 {
+			log.Printf("  Budget:    $%.2f max per session", server.activeProfile.Budget.MaxCostUSD)
+		}
+	}
+	log.Printf("  MCP:       %s/mcp", cfg.Addr)
+	log.Printf("  UI:        %s/ui/", cfg.Addr)
+	log.Printf("  Sandbox:   %s", server.sandboxMode)
+	log.Printf("  Workspace: %s", cfg.Workspace)
+	if err := http.ListenAndServe(cfg.Addr, handler); err != nil {
+		log.Fatalf("server error: %v", err)
+	}
+}
+
+// buildServer constructs the UnifiedServer and HTTP handler from the given Config.
+// It is used by both the default server mode and the embedded server in `gatekeeper run`.
+func buildServer(cfg Config) (*UnifiedServer, http.Handler, error) {
 	runnerExec.SetWorkspaceRoot(cfg.Workspace)
 
 	// Resolve profile if specified
@@ -79,7 +111,7 @@ func main() {
 			p, pErr = profiles.Resolve(cfg.ProfileName)
 		}
 		if pErr != nil {
-			log.Fatalf("profile load failed: %v", pErr)
+			return nil, nil, fmt.Errorf("profile load failed: %w", pErr)
 		}
 		activeProfile = p
 		policyCfg := profiles.ProfileToPolicyConfig(*p)
@@ -89,7 +121,7 @@ func main() {
 	} else {
 		loadResult, loadErr := policy.LoadRulepack(cfg.RulepackDir, cfg.PubKeyPath, cfg.UnsafeDevMode)
 		if loadErr != nil {
-			log.Fatalf("policy load failed: %v", loadErr)
+			return nil, nil, fmt.Errorf("policy load failed: %w", loadErr)
 		}
 		engine = &policy.Engine{Config: loadResult.Config}
 		meta = loadResult.Metadata
@@ -97,7 +129,7 @@ func main() {
 
 	auditLogger, err := audit.New(cfg.AuditPath)
 	if err != nil {
-		log.Fatalf("audit logger error: %v", err)
+		return nil, nil, fmt.Errorf("audit logger error: %w", err)
 	}
 
 	reg := prometheus.NewRegistry()
@@ -158,7 +190,7 @@ func main() {
 	if cfg.MCPUpstream != "" {
 		proxy, proxyErr := mcpproxy.New(cfg.MCPUpstream, engine, auditLogger, scanner, sessStore, eventsHub)
 		if proxyErr != nil {
-			log.Fatalf("MCP proxy init failed: %v", proxyErr)
+			return nil, nil, fmt.Errorf("MCP proxy init failed: %w", proxyErr)
 		}
 		mcpHandler = proxy
 		log.Printf("MCP Mode: proxy -> %s", cfg.MCPUpstream)
@@ -193,21 +225,7 @@ func main() {
 	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	mux.Handle("/ui/", http.StripPrefix("/ui/", http.FileServer(http.FS(uiFS))))
 
-	log.Printf("gatekeeper-unified listening on %s", cfg.Addr)
-	if activeProfile != nil {
-		log.Printf("  Profile:   %s", activeProfile.Name)
-		log.Printf("  Info:      %s", activeProfile.Description)
-		if activeProfile.Budget.MaxCostUSD > 0 {
-			log.Printf("  Budget:    $%.2f max per session", activeProfile.Budget.MaxCostUSD)
-		}
-	}
-	log.Printf("  MCP:       %s/mcp", cfg.Addr)
-	log.Printf("  UI:        %s/ui/", cfg.Addr)
-	log.Printf("  Sandbox:   %s", sandboxMode)
-	log.Printf("  Workspace: %s", cfg.Workspace)
-	if err := http.ListenAndServe(cfg.Addr, withCORS(mux)); err != nil {
-		log.Fatalf("server error: %v", err)
-	}
+	return server, withCORS(mux), nil
 }
 
 func runSandboxChild() {

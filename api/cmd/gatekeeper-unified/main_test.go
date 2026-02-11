@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"testing"
+	"time"
 
 	"gatekeeper/api/internal/advisories"
 	"gatekeeper/api/internal/approvals"
@@ -970,5 +972,217 @@ func TestAdvisoryASKOverride(t *testing.T) {
 	// ls is normally ALLOW, but advisory escalates to ASK
 	if result["decision"] != "ASK" {
 		t.Fatalf("expected ASK from advisory override, got %v", result["decision"])
+	}
+}
+
+// --- run.go tests ---
+
+func TestParseRunArgs(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		want    RunConfig
+		wantErr bool
+	}{
+		{
+			name: "basic openclaw",
+			args: []string{"--agent", "openclaw"},
+			want: RunConfig{Agent: "openclaw", Workspace: "."},
+		},
+		{
+			name: "with workspace flag",
+			args: []string{"--agent", "openclaw", "--workspace", "/tmp/myproject"},
+			want: RunConfig{Agent: "openclaw", Workspace: "/tmp/myproject"},
+		},
+		{
+			name: "bare workspace path",
+			args: []string{"--agent", "openclaw", "/tmp/myproject"},
+			want: RunConfig{Agent: "openclaw", Workspace: "/tmp/myproject"},
+		},
+		{
+			name: "with profile",
+			args: []string{"--agent", "openclaw", "--profile", "strict"},
+			want: RunConfig{Agent: "openclaw", Workspace: ".", Profile: "strict"},
+		},
+		{
+			name: "with port",
+			args: []string{"--agent", "openclaw", "--port", "9090"},
+			want: RunConfig{Agent: "openclaw", Workspace: ".", Port: 9090},
+		},
+		{
+			name: "with plugin-dir",
+			args: []string{"--agent", "openclaw", "--plugin-dir", "/tmp/plugin"},
+			want: RunConfig{Agent: "openclaw", Workspace: ".", PluginDir: "/tmp/plugin"},
+		},
+		{
+			name:    "missing agent",
+			args:    []string{"--workspace", "/tmp"},
+			wantErr: true,
+		},
+		{
+			name:    "unsupported agent",
+			args:    []string{"--agent", "foobar"},
+			wantErr: true,
+		},
+		{
+			name:    "agent flag without value",
+			args:    []string{"--agent"},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseRunArgs(tt.args)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got.Agent != tt.want.Agent {
+				t.Errorf("Agent = %q, want %q", got.Agent, tt.want.Agent)
+			}
+			if got.Workspace != tt.want.Workspace {
+				t.Errorf("Workspace = %q, want %q", got.Workspace, tt.want.Workspace)
+			}
+			if got.Profile != tt.want.Profile {
+				t.Errorf("Profile = %q, want %q", got.Profile, tt.want.Profile)
+			}
+			if got.Port != tt.want.Port {
+				t.Errorf("Port = %d, want %d", got.Port, tt.want.Port)
+			}
+			if got.PluginDir != tt.want.PluginDir {
+				t.Errorf("PluginDir = %q, want %q", got.PluginDir, tt.want.PluginDir)
+			}
+		})
+	}
+}
+
+func TestPrepareOpenClawEnv(t *testing.T) {
+	workspace := t.TempDir()
+	pluginDir := t.TempDir()
+
+	tmpDir, cleanup, err := prepareOpenClawEnv(9999, workspace, pluginDir)
+	if err != nil {
+		t.Fatalf("prepareOpenClawEnv error: %v", err)
+	}
+	defer cleanup()
+
+	// Check that tmp dir was created
+	if _, err := os.Stat(tmpDir); err != nil {
+		t.Fatalf("tmp dir not created: %v", err)
+	}
+
+	// Read and validate config JSON
+	configPath := tmpDir + "/openclaw.json"
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+
+	var config map[string]any
+	if err := json.Unmarshal(data, &config); err != nil {
+		t.Fatalf("parse config JSON: %v", err)
+	}
+
+	// Check mcpUrl
+	plugins := config["plugins"].(map[string]any)
+	entries := plugins["entries"].(map[string]any)
+	pluginEntry := entries["openclaw-plugin"].(map[string]any)
+	pluginConfig := pluginEntry["config"].(map[string]any)
+	expectedMCP := "http://127.0.0.1:9999/mcp"
+	if pluginConfig["mcpUrl"] != expectedMCP {
+		t.Errorf("mcpUrl = %v, want %s", pluginConfig["mcpUrl"], expectedMCP)
+	}
+
+	// Check workspace paths match
+	if pluginConfig["workspaceRoot"] != workspace {
+		t.Errorf("workspaceRoot = %v, want %s", pluginConfig["workspaceRoot"], workspace)
+	}
+	if pluginConfig["workspaceMount"] != workspace {
+		t.Errorf("workspaceMount = %v, want %s", pluginConfig["workspaceMount"], workspace)
+	}
+
+	// Check tools
+	tools := config["tools"].(map[string]any)
+	deny := tools["deny"].([]any)
+	if len(deny) != 1 || deny[0] != "group:openclaw" {
+		t.Errorf("tools.deny = %v, want [group:openclaw]", deny)
+	}
+	allow := tools["allow"].([]any)
+	if len(allow) != 4 {
+		t.Errorf("tools.allow has %d entries, want 4", len(allow))
+	}
+
+	// Check plugin load paths
+	load := plugins["load"].(map[string]any)
+	paths := load["paths"].([]any)
+	if len(paths) != 1 || paths[0] != pluginDir {
+		t.Errorf("load.paths = %v, want [%s]", paths, pluginDir)
+	}
+}
+
+func testEmbeddedServerConfig(t *testing.T) Config {
+	t.Helper()
+	workspace := t.TempDir()
+	return Config{
+		RulepackDir:     "../../../rulepacks/default",
+		PubKeyPath:      "../../../rulepacks/dev-pubkey/public.pem",
+		AuditPath:       workspace + "/audit.jsonl",
+		Workspace:       workspace,
+		ApprovalSecret:  "test-secret",
+		SandboxMode:     "none",
+		UnsafeDevMode:   true,
+		MaxRequestBytes: 256 * 1024,
+		MaxFsWriteBytes: 64 * 1024,
+		RateLimitRPS:    100,
+		RateLimitBurst:  200,
+	}
+}
+
+func TestStartEmbeddedServer(t *testing.T) {
+	cfg := testEmbeddedServerConfig(t)
+	port, shutdown, err := startEmbeddedServer(cfg)
+	if err != nil {
+		t.Fatalf("startEmbeddedServer error: %v", err)
+	}
+	defer shutdown()
+
+	if port <= 0 {
+		t.Fatalf("expected positive port, got %d", port)
+	}
+
+	// Check /healthz returns 200
+	url := fmt.Sprintf("http://127.0.0.1:%d/healthz", port)
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatalf("GET /healthz: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("expected 200, got %d", resp.StatusCode)
+	}
+}
+
+func TestWaitHealthy(t *testing.T) {
+	cfg := testEmbeddedServerConfig(t)
+	port, shutdown, err := startEmbeddedServer(cfg)
+	if err != nil {
+		t.Fatalf("startEmbeddedServer error: %v", err)
+	}
+	defer shutdown()
+
+	// Should succeed with a real server
+	if err := waitHealthy(port, 3*time.Second); err != nil {
+		t.Fatalf("waitHealthy failed: %v", err)
+	}
+
+	// Should timeout with a non-existent port
+	if err := waitHealthy(1, 200*time.Millisecond); err == nil {
+		t.Fatal("expected timeout error for non-existent server")
 	}
 }
