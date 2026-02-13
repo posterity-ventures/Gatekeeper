@@ -25,6 +25,7 @@ import (
 	"gatekeeper/api/internal/model"
 	"gatekeeper/api/internal/policy"
 	"gatekeeper/api/internal/profiles"
+	"gatekeeper/api/internal/quarantine"
 	"gatekeeper/api/internal/quickrules"
 	"gatekeeper/api/internal/ratelimit"
 	"gatekeeper/api/internal/sessions"
@@ -65,6 +66,8 @@ type UnifiedServer struct {
 	wh         *webhooks.Dispatcher
 	advStore   *advisories.Store
 	quickRules *quickrules.Store
+	quarantine     *quarantine.Store
+	stopIntegrity  context.CancelFunc
 }
 
 type ApproveRequest struct {
@@ -355,6 +358,30 @@ func (s *UnifiedServer) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, askResp)
 	default:
+		// Quarantine capture for denied filesystem operations
+		if s.quarantine != nil && (action.Tool == "fs.write" || action.Tool == "fs.delete") {
+			var data []byte
+			if action.DataB64 != "" {
+				data, _ = base64.StdEncoding.DecodeString(action.DataB64)
+			}
+			qID := fmt.Sprintf("q-%d", time.Now().UnixNano())
+			if qErr := s.quarantine.Capture(quarantine.Entry{
+				ID:        qID,
+				Time:      time.Now().UTC(),
+				Tool:      action.Tool,
+				Path:      action.Path,
+				Reason:    result.Reason,
+				RuleHits:  result.RuleHits,
+				Size:      len(data),
+				SessionID: action.SessionID,
+				AgentID:   action.AgentID,
+			}, data); qErr != nil {
+				s.emit("quarantine_error", map[string]any{
+					"error":       qErr.Error(),
+					"action_hash": actionHash,
+				})
+			}
+		}
 		denyResp := map[string]any{
 			"decision":     decision,
 			"risk":         result.Risk,
@@ -1280,6 +1307,42 @@ func (s *UnifiedServer) handleQuickRules(w http.ResponseWriter, r *http.Request)
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func (s *UnifiedServer) handleQuarantine(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.quarantine == nil {
+		writeJSON(w, map[string]any{"entries": []any{}})
+		return
+	}
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	if id != "" {
+		data, err := s.quarantine.Get(id)
+		if err != nil {
+			http.Error(w, "entry not found", http.StatusNotFound)
+			return
+		}
+		// Sanitize ID for Content-Disposition header to prevent header injection
+		safeID := strings.Map(func(r rune) rune {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+				return r
+			}
+			return '_'
+		}, id)
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s.dat", safeID))
+		w.Write(data)
+		return
+	}
+	entries, err := s.quarantine.List()
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"entries": entries})
 }
 
 // Bulk approve/deny: operate on multiple pending approvals at once.

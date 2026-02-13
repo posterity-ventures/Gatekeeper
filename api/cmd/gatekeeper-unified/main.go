@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -18,10 +19,12 @@ import (
 	"gatekeeper/api/internal/budget"
 	"gatekeeper/api/internal/events"
 	"gatekeeper/api/internal/injection"
+	"gatekeeper/api/internal/integrity"
 	"gatekeeper/api/internal/mcpproxy"
 	"gatekeeper/api/internal/metrics"
 	"gatekeeper/api/internal/policy"
 	"gatekeeper/api/internal/profiles"
+	"gatekeeper/api/internal/quarantine"
 	"gatekeeper/api/internal/quickrules"
 	"gatekeeper/api/internal/ratelimit"
 	"gatekeeper/api/internal/sessions"
@@ -48,10 +51,15 @@ type Config struct {
 	RateLimitBurst  int
 	ProfileName     string
 	ProfileFile     string
-	WebhookURL      string
-	WebhookSecret   string
-	AdvisoriesPath  string
-	MCPUpstream     string
+	WebhookURL             string
+	WebhookSecret          string
+	AdvisoriesPath         string
+	MCPUpstream            string
+	QuarantineDir          string
+	IntegrityMode          string // "off" | "alert" | "restore"
+	IntegrityInterval      int    // seconds
+	AdvisoryFeedURL        string
+	AdvisoryAllowedDomains string // comma-separated
 }
 
 func main() {
@@ -64,6 +72,20 @@ func main() {
 	if len(os.Args) >= 2 && os.Args[1] == "run" {
 		if err := runAgent(os.Args[2:]); err != nil {
 			log.Fatalf("gatekeeper run: %v", err)
+		}
+		return
+	}
+
+	if len(os.Args) >= 2 && os.Args[1] == "scan" {
+		if err := runScan(os.Args[2:]); err != nil {
+			log.Fatalf("gatekeeper scan: %v", err)
+		}
+		return
+	}
+
+	if len(os.Args) >= 2 && os.Args[1] == "shield" {
+		if err := runShield(os.Args[2:]); err != nil {
+			log.Fatalf("gatekeeper shield: %v", err)
 		}
 		return
 	}
@@ -160,6 +182,39 @@ func buildServer(cfg Config) (*UnifiedServer, http.Handler, error) {
 		}
 	}
 
+	// Quarantine
+	var qStore *quarantine.Store
+	if cfg.QuarantineDir != "" {
+		var qErr error
+		qStore, qErr = quarantine.New(cfg.QuarantineDir)
+		if qErr != nil {
+			return nil, nil, fmt.Errorf("quarantine init failed: %w", qErr)
+		}
+		log.Printf("Quarantine: %s", cfg.QuarantineDir)
+	}
+
+	// Remote advisory feed
+	if cfg.AdvisoryFeedURL != "" {
+		var domains []string
+		if cfg.AdvisoryAllowedDomains != "" {
+			for _, d := range strings.Split(cfg.AdvisoryAllowedDomains, ",") {
+				d = strings.TrimSpace(d)
+				if d != "" {
+					domains = append(domains, d)
+				}
+			}
+		}
+		count, fetchErr := advisories.FetchAndLoad(advStore, advisories.FetchConfig{
+			URL:            cfg.AdvisoryFeedURL,
+			AllowedDomains: domains,
+		})
+		if fetchErr != nil {
+			log.Printf("warning: advisory feed fetch failed: %v", fetchErr)
+		} else {
+			log.Printf("Loaded %d advisories from remote feed", count)
+		}
+	}
+
 	eventsHub := events.NewHub()
 	sessStore := sessions.NewStore()
 
@@ -182,8 +237,35 @@ func buildServer(cfg Config) (*UnifiedServer, http.Handler, error) {
 		wh:             wh,
 		advStore:       advStore,
 		quickRules:     quickrules.NewStore(),
+		quarantine:     qStore,
 	}
 	server.emit("ruleset_loaded", map[string]any{"metadata": meta})
+
+	// Integrity watchdog
+	if cfg.IntegrityMode != "off" && cfg.IntegrityMode != "" {
+		mode, modeErr := integrity.ParseMode(cfg.IntegrityMode)
+		if modeErr != nil {
+			return nil, nil, fmt.Errorf("integrity mode: %w", modeErr)
+		}
+		interval := time.Duration(cfg.IntegrityInterval) * time.Second
+		if interval <= 0 {
+			interval = 30 * time.Second
+		}
+		watchdog := integrity.New(cfg.Workspace, mode, func(evt integrity.DriftEvent) {
+			server.emit("integrity_drift", evt)
+		})
+		if err := watchdog.Init(); err != nil {
+			if mode == integrity.ModeRestore {
+				return nil, nil, fmt.Errorf("integrity watchdog init failed (mode=restore): %w", err)
+			}
+			log.Printf("warning: integrity watchdog init failed: %v", err)
+		} else {
+			ctx, cancel := context.WithCancel(context.Background())
+			server.stopIntegrity = cancel
+			go watchdog.Start(ctx, interval)
+			log.Printf("Integrity: mode=%s interval=%ds", cfg.IntegrityMode, cfg.IntegrityInterval)
+		}
+	}
 
 	// MCP: either proxy mode or local adapter
 	var mcpHandler http.Handler
@@ -221,6 +303,7 @@ func buildServer(cfg Config) (*UnifiedServer, http.Handler, error) {
 	mux.HandleFunc("/v1/advisories", server.handleAdvisories)
 	mux.HandleFunc("/v1/rules/quick", server.handleQuickRules)
 	mux.HandleFunc("/v1/approvals/bulk", server.handleBulkApprovalAction)
+	mux.HandleFunc("/v1/quarantine", server.handleQuarantine)
 	mux.HandleFunc("/healthz", server.handleHealthz)
 	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	mux.Handle("/ui/", http.StripPrefix("/ui/", http.FileServer(http.FS(uiFS))))
@@ -326,8 +409,13 @@ func loadConfig() Config {
 		ProfileFile:     envOr("GKU_PROFILE_FILE", ""),
 		WebhookURL:      envOr("GKU_WEBHOOK_URL", ""),
 		WebhookSecret:   envOr("GKU_WEBHOOK_SECRET", ""),
-		AdvisoriesPath:  envOr("GKU_ADVISORIES_PATH", ""),
-		MCPUpstream:     envOr("GKU_MCP_UPSTREAM", ""),
+		AdvisoriesPath:         envOr("GKU_ADVISORIES_PATH", ""),
+		MCPUpstream:            envOr("GKU_MCP_UPSTREAM", ""),
+		QuarantineDir:          envOr("GKU_QUARANTINE_DIR", ""),
+		IntegrityMode:          envOr("GKU_INTEGRITY_MODE", "off"),
+		IntegrityInterval:      envIntOr("GKU_INTEGRITY_INTERVAL", 30),
+		AdvisoryFeedURL:        envOr("GKU_ADVISORY_FEED_URL", ""),
+		AdvisoryAllowedDomains: envOr("GKU_ADVISORY_ALLOWED_DOMAINS", ""),
 	}
 }
 

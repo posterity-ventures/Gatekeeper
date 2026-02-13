@@ -352,16 +352,16 @@ func isSensitivePath(path string) bool {
 	return false
 }
 
-// agentIdentityPatterns lists file patterns that define agent identity or system prompts.
-var agentIdentityPatterns = []string{
+// AgentIdentityPatterns lists file patterns that define agent identity or system prompts.
+var AgentIdentityPatterns = []string{
 	"SOUL.md", ".soul",
 	"system_prompt", "system_prompt.txt", "system_prompt.md",
 	"CLAUDE.md",
 	".cursorrules",
 }
 
-// agentIdentityDirs lists directory components that indicate agent config directories.
-var agentIdentityDirs = []string{
+// AgentIdentityDirs lists directory components that indicate agent config directories.
+var AgentIdentityDirs = []string{
 	"/.claude/",
 	"/.github/copilot",
 }
@@ -375,7 +375,7 @@ func isAgentIdentityFile(path string) bool {
 	clean := filepath.Clean(path)
 	base := filepath.Base(clean)
 
-	for _, pattern := range agentIdentityPatterns {
+	for _, pattern := range AgentIdentityPatterns {
 		if strings.EqualFold(base, pattern) {
 			return true
 		}
@@ -383,7 +383,7 @@ func isAgentIdentityFile(path string) bool {
 			return true
 		}
 	}
-	for _, dir := range agentIdentityDirs {
+	for _, dir := range AgentIdentityDirs {
 		if strings.Contains(clean, dir) {
 			return true
 		}
