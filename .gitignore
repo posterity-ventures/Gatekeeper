@@ -15,3 +15,14 @@ bin/
 STATUS.md
 hello.txt
 .github/pr/
+
+# Test artifacts
+audit.jsonl
+gk
+workspace/
+playwright-report/
+test-results/
+*-test.png
+*-test-*.png
+gatekeeper-unified-test
+docs/designs/screenshots/
