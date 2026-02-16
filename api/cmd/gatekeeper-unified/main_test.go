@@ -2013,3 +2013,164 @@ func TestAdvisoryFetchRedirectBlock(t *testing.T) {
 	// The key is: the redirect checker is invoked.
 	_ = err // both outcomes acceptable for localhost test servers
 }
+
+// --- Admin auth tests ---
+
+func TestAdminAuthBlocksMutationWithoutSecret(t *testing.T) {
+	cfg := testEmbeddedServerConfig(t)
+	cfg.AdminSecret = "test-admin-secret"
+	_, handler, err := buildServer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+
+	// POST to /v1/rules/quick without secret should fail
+	body := strings.NewReader(`{"tool":"*","ttl_minutes":1}`)
+	resp, err := http.Post(ts.URL+"/v1/rules/quick", "application/json", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", resp.StatusCode)
+	}
+}
+
+func TestAdminAuthAllowsMutationWithSecret(t *testing.T) {
+	cfg := testEmbeddedServerConfig(t)
+	cfg.AdminSecret = "test-admin-secret"
+	_, handler, err := buildServer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+
+	// POST to /v1/rules/quick with secret should succeed
+	body := strings.NewReader(`{"tool":"shell.exec","ttl_minutes":1}`)
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/rules/quick", body)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-GK-Admin-Secret", "test-admin-secret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", resp.StatusCode)
+	}
+}
+
+func TestAdminAuthAllowsGETWithoutSecret(t *testing.T) {
+	cfg := testEmbeddedServerConfig(t)
+	cfg.AdminSecret = "test-admin-secret"
+	_, handler, err := buildServer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+
+	// GET to /v1/rules/quick without secret should succeed (read-only)
+	resp, err := http.Get(ts.URL + "/v1/rules/quick")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", resp.StatusCode)
+	}
+}
+
+func TestAdminAuthDisabledWhenNoSecret(t *testing.T) {
+	cfg := testEmbeddedServerConfig(t)
+	cfg.AdminSecret = "" // no secret = auth disabled
+	_, handler, err := buildServer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+
+	// POST to /v1/rules/quick without secret should succeed when auth disabled
+	body := strings.NewReader(`{"tool":"shell.exec","ttl_minutes":1}`)
+	resp, err := http.Post(ts.URL+"/v1/rules/quick", "application/json", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 when auth disabled, got %d", resp.StatusCode)
+	}
+}
+
+func TestAdminAuthBlocksBulkApproval(t *testing.T) {
+	cfg := testEmbeddedServerConfig(t)
+	cfg.AdminSecret = "test-admin-secret"
+	_, handler, err := buildServer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+
+	body := strings.NewReader(`{"ids":["fake-id"],"action":"deny"}`)
+	resp, err := http.Post(ts.URL+"/v1/approvals/bulk", "application/json", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for bulk approval without secret, got %d", resp.StatusCode)
+	}
+}
+
+func TestAdminAuthBlocksAdvisoryPost(t *testing.T) {
+	cfg := testEmbeddedServerConfig(t)
+	cfg.AdminSecret = "test-admin-secret"
+	_, handler, err := buildServer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+
+	body := strings.NewReader(`{"id":"ADV-001","tool_pattern":".*","action":"DENY","description":"test"}`)
+	resp, err := http.Post(ts.URL+"/v1/advisories", "application/json", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for advisory POST without secret, got %d", resp.StatusCode)
+	}
+}
+
+func TestAdminAuthAllowsAdvisoryGet(t *testing.T) {
+	cfg := testEmbeddedServerConfig(t)
+	cfg.AdminSecret = "test-admin-secret"
+	_, handler, err := buildServer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + "/v1/advisories")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for advisory GET, got %d", resp.StatusCode)
+	}
+}
+
+func TestDefaultBindAddress(t *testing.T) {
+	cfg := loadConfig()
+	if cfg.Addr != "127.0.0.1:8080" {
+		t.Fatalf("expected default bind to 127.0.0.1:8080, got %s", cfg.Addr)
+	}
+}

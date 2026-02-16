@@ -15,11 +15,13 @@
     --amber: #f59e0b; --amber-d: #451a03;
     --red: #ef4444; --red-d: #450a0a;
     --purple: #a855f7; --purple-d: #3b0764;
+    --cyan: #06b6d4; --cyan-d: #083344;
     --r: 10px; --rs: 6px;
   }
   * { margin:0; padding:0; box-sizing:border-box; }
   body { font-family:'Inter',system-ui,sans-serif; background:var(--bg0); color:var(--t1); line-height:1.6; }
 
+  /* Header */
   header {
     background:var(--bg1); border-bottom:1px solid var(--border);
     padding:0 28px; height:56px; display:flex; align-items:center; gap:16px;
@@ -43,21 +45,96 @@
   .cdot { width:8px; height:8px; border-radius:50%; }
   .cdot.ok { background:var(--green); box-shadow:0 0 8px rgba(34,197,94,.5); }
   .cdot.err { background:var(--red); box-shadow:0 0 8px rgba(239,68,68,.5); }
+  .health-label { font-size:11px; color:var(--t3); }
 
-  .layout { display:grid; grid-template-columns:1fr 340px; height:calc(100vh - 56px); }
-  .main { overflow-y:auto; padding:24px 28px; }
-  .side { border-left:1px solid var(--border); background:var(--bg1); overflow-y:auto; padding:20px; }
-  @media(max-width:900px) { .layout{grid-template-columns:1fr} .side{border-left:none;border-top:1px solid var(--border);max-height:300px} }
+  /* Tab bar */
+  .tab-bar {
+    display:flex; background:var(--bg1); border-bottom:1px solid var(--border);
+    padding:0 28px; gap:0; position:sticky; top:56px; z-index:99;
+  }
+  .tab-btn {
+    padding:12px 20px; font-size:13px; font-weight:500; color:var(--t3);
+    border:none; background:none; cursor:pointer; position:relative;
+    font-family:'Inter',sans-serif; display:flex; align-items:center; gap:8px;
+    transition:color .15s;
+  }
+  .tab-btn:hover { color:var(--t2); }
+  .tab-btn.active { color:var(--blue); }
+  .tab-btn.active::after {
+    content:''; position:absolute; bottom:0; left:0; right:0;
+    height:2px; background:var(--blue); border-radius:2px 2px 0 0;
+  }
+  .tab-badge {
+    font-size:10px; font-weight:700; padding:1px 7px; border-radius:10px;
+    font-family:'JetBrains Mono',monospace; min-width:18px; text-align:center;
+  }
+  .tab-badge.warn { background:var(--amber-d); color:var(--amber); }
+  .tab-badge.none { display:none; }
 
+  /* Tab panes */
+  .tab-pane { display:none; padding:24px 28px; min-height:calc(100vh - 100px); overflow-y:auto; }
+  .tab-pane.active { display:block; }
+
+  /* Section headers */
   .sh { display:flex; align-items:center; gap:8px; margin-bottom:16px; }
   .sh h2 { font-size:13px; font-weight:600; color:var(--t3); text-transform:uppercase; letter-spacing:.8px; }
   .sh .cnt { background:var(--amber-d); color:var(--amber); font-size:11px; font-weight:700; padding:2px 9px; border-radius:10px; font-family:'JetBrains Mono',monospace; }
 
+  /* Empty state */
   .empty { text-align:center; padding:60px 32px; border:1px dashed var(--border); border-radius:var(--r); }
   .empty .t { font-size:15px; font-weight:600; color:var(--t2); margin-bottom:4px; }
   .empty .s { font-size:13px; color:var(--t3); }
 
-  /* Group card */
+  /* ====== DASHBOARD TAB ====== */
+  .metrics-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:16px; margin-bottom:24px; }
+  .metric-card {
+    background:var(--bg3); border:1px solid var(--border); border-radius:var(--r);
+    padding:18px 20px; position:relative; overflow:hidden;
+  }
+  .metric-card .mc-label { font-size:11px; font-weight:600; color:var(--t3); text-transform:uppercase; letter-spacing:.8px; margin-bottom:8px; }
+  .metric-card .mc-value { font-size:28px; font-weight:700; font-family:'JetBrains Mono',monospace; }
+  .metric-card .mc-sub { font-size:11px; color:var(--t3); margin-top:4px; }
+  .metric-card .mc-icon {
+    position:absolute; top:14px; right:16px; width:32px; height:32px;
+    border-radius:8px; display:flex; align-items:center; justify-content:center;
+    font-size:14px; font-weight:700;
+  }
+  .mc-icon.health { background:var(--green-d); color:var(--green); }
+  .mc-icon.pending { background:var(--amber-d); color:var(--amber); }
+  .mc-icon.sessions { background:var(--blue-d); color:var(--blue); }
+  .mc-icon.tokens { background:var(--purple-d); color:var(--purple); }
+  .mc-icon.rules { background:var(--cyan-d); color:var(--cyan); }
+  .mc-icon.quarantine { background:var(--red-d); color:var(--red); }
+
+  .risk-summary { margin-bottom:24px; }
+  .risk-bar { display:flex; gap:12px; flex-wrap:wrap; }
+  .risk-chip {
+    display:flex; align-items:center; gap:6px; padding:6px 14px;
+    background:var(--bg3); border:1px solid var(--border); border-radius:20px;
+    font-size:12px; color:var(--t2);
+  }
+  .risk-chip .rc-dot { width:8px; height:8px; border-radius:50%; display:inline-block; }
+  .risk-chip .rc-dot.clean { background:var(--t3); }
+  .risk-chip .rc-dot.elevated { background:var(--amber); }
+  .risk-chip .rc-dot.critical { background:var(--red); }
+  .risk-chip .rc-n { font-weight:700; color:var(--t1); font-family:'JetBrains Mono',monospace; }
+
+  /* ====== APPROVALS TAB ====== */
+  .sub-tabs { display:flex; gap:0; margin-bottom:20px; border-bottom:1px solid var(--border); }
+  .sub-tab {
+    padding:8px 16px; font-size:12px; font-weight:600; color:var(--t3);
+    border:none; background:none; cursor:pointer; font-family:'Inter',sans-serif;
+    position:relative; text-transform:uppercase; letter-spacing:.5px;
+  }
+  .sub-tab.active { color:var(--blue); }
+  .sub-tab.active::after {
+    content:''; position:absolute; bottom:-1px; left:0; right:0;
+    height:2px; background:var(--blue);
+  }
+  .sub-pane { display:none; }
+  .sub-pane.active { display:block; }
+
+  /* Group card (approvals) */
   .group {
     background:var(--bg3); border:1px solid var(--border); border-radius:var(--r);
     margin-bottom:16px; overflow:hidden;
@@ -132,24 +209,21 @@
   }
   .action-why { font-size:12px; color:var(--t3); margin-top:4px; line-height:1.5; }
   .action-why .inj-warn { color:var(--red); font-weight:600; }
-  .action-btns {
-    display:flex; gap:6px; flex-shrink:0; margin-top:2px;
-  }
+  .action-btns { display:flex; gap:6px; flex-shrink:0; margin-top:2px; }
   .btn {
     padding:6px 14px; border:none; border-radius:var(--rs); font-size:12px;
-    font-weight:600; cursor:pointer; font-family:'Inter',sans-serif;
-    transition:all .15s;
+    font-weight:600; cursor:pointer; font-family:'Inter',sans-serif; transition:all .15s;
   }
   .btn:hover { transform:translateY(-1px); }
   .btn-g { background:linear-gradient(135deg,#16a34a,#22c55e); color:#fff; }
   .btn-r { background:linear-gradient(135deg,#dc2626,#ef4444); color:#fff; }
   .btn-s { background:var(--bg2); color:var(--t2); border:1px solid var(--border); }
+  .btn-blue { background:linear-gradient(135deg,#2563eb,#3b82f6); color:#fff; }
 
   /* Group-level actions bar */
   .group-actions {
     padding:10px 18px; border-top:1px solid var(--border);
-    display:flex; gap:8px; align-items:center; background:rgba(10,14,23,.3);
-    flex-wrap:wrap;
+    display:flex; gap:8px; align-items:center; background:rgba(10,14,23,.3); flex-wrap:wrap;
   }
   .group-actions .sep { width:1px; height:20px; background:var(--border); margin:0 4px; }
   .quick-label { font-size:12px; color:var(--t3); font-weight:500; }
@@ -171,12 +245,107 @@
   }
   .rule-card .rm:hover { border-color:var(--red); color:var(--red); }
 
-  /* Sidebar sessions */
-  .side-title { font-size:11px; font-weight:700; color:var(--t3); text-transform:uppercase; letter-spacing:1px; margin-bottom:12px; display:flex; align-items:center; gap:8px; }
-  .side-title .di { width:6px; height:6px; border-radius:50%; background:var(--green); }
+  /* Data tables */
+  .data-table { width:100%; border-collapse:collapse; font-size:12px; }
+  .data-table th {
+    text-align:left; padding:8px 12px; font-size:11px; font-weight:600;
+    color:var(--t3); text-transform:uppercase; letter-spacing:.5px;
+    border-bottom:1px solid var(--border); background:var(--bg1);
+    position:sticky; top:0;
+  }
+  .data-table td {
+    padding:8px 12px; border-bottom:1px solid rgba(30,41,59,.3);
+    color:var(--t2); vertical-align:top;
+  }
+  .data-table tr:hover td { background:rgba(59,130,246,.02); }
+  .data-table .mono { font-family:'JetBrains Mono',monospace; font-size:11px; }
+  .data-table .decision-allow { color:var(--green); font-weight:600; }
+  .data-table .decision-deny { color:var(--red); font-weight:600; }
+  .data-table .decision-ask { color:var(--amber); font-weight:600; }
+
+  /* ====== POLICY TAB ====== */
+  .policy-grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:24px; }
+  @media(max-width:900px) { .policy-grid { grid-template-columns:1fr; } }
+  .policy-card {
+    background:var(--bg3); border:1px solid var(--border); border-radius:var(--r);
+    padding:18px 20px; overflow:hidden;
+  }
+  .policy-card h3 {
+    font-size:12px; font-weight:700; color:var(--t3); text-transform:uppercase;
+    letter-spacing:.8px; margin-bottom:12px;
+  }
+  .perm-row {
+    display:flex; align-items:center; gap:10px; padding:6px 0;
+    border-bottom:1px solid rgba(30,41,59,.3); font-size:13px;
+  }
+  .perm-row:last-child { border-bottom:none; }
+  .perm-tool { flex:1; font-weight:500; color:var(--t1); }
+  .perm-level {
+    font-size:10px; font-weight:700; padding:3px 10px; border-radius:12px;
+    text-transform:uppercase; letter-spacing:.3px;
+  }
+  .perm-level.allow { background:var(--green-d); color:var(--green); }
+  .perm-level.ask { background:var(--amber-d); color:var(--amber); }
+  .perm-level.deny { background:var(--red-d); color:var(--red); }
+  .perm-constraints { font-size:11px; color:var(--t3); margin-top:2px; }
+  .perm-constraints code {
+    font-family:'JetBrains Mono',monospace; font-size:10px;
+    background:var(--bg0); padding:1px 5px; border-radius:3px;
+  }
+  .kv-row { display:flex; padding:4px 0; font-size:13px; }
+  .kv-row .kv-k { color:var(--t3); width:120px; flex-shrink:0; }
+  .kv-row .kv-v { color:var(--t1); font-weight:500; }
+
+  /* ====== AUDIT TAB ====== */
+  .audit-banner {
+    display:flex; align-items:center; gap:16px; padding:14px 20px;
+    background:var(--bg3); border:1px solid var(--border); border-radius:var(--r);
+    margin-bottom:20px;
+  }
+  .audit-banner .ab-icon {
+    width:36px; height:36px; border-radius:8px; display:flex;
+    align-items:center; justify-content:center; font-size:16px; font-weight:700;
+  }
+  .ab-icon.valid { background:var(--green-d); color:var(--green); }
+  .ab-icon.invalid { background:var(--red-d); color:var(--red); }
+  .ab-icon.unknown { background:var(--bg2); color:var(--t3); }
+  .audit-banner .ab-info { flex:1; }
+  .audit-banner .ab-title { font-size:14px; font-weight:600; }
+  .audit-banner .ab-detail { font-size:12px; color:var(--t3); font-family:'JetBrains Mono',monospace; }
+  .filter-bar {
+    display:flex; gap:10px; margin-bottom:16px; align-items:center;
+  }
+  .filter-bar select, .filter-bar input {
+    padding:6px 12px; border:1px solid var(--border); border-radius:var(--rs);
+    background:var(--bg2); color:var(--t1); font-size:12px;
+    font-family:'Inter',sans-serif; outline:none;
+  }
+  .filter-bar select:focus, .filter-bar input:focus { border-color:var(--blue); }
+  .filter-bar input { flex:1; max-width:300px; }
+  .audit-table-wrap { max-height:600px; overflow-y:auto; border:1px solid var(--border); border-radius:var(--r); }
+  .audit-expand { cursor:pointer; color:var(--blue); font-size:11px; }
+  .audit-detail {
+    display:none; padding:8px 12px; background:var(--bg0);
+    font-family:'JetBrains Mono',monospace; font-size:11px;
+    color:var(--t3); white-space:pre-wrap; word-break:break-all;
+    max-height:200px; overflow-y:auto;
+  }
+  .audit-detail.open { display:block; }
+
+  /* ====== SESSIONS TAB ====== */
+  .sess-summary-bar {
+    display:flex; gap:16px; margin-bottom:20px; flex-wrap:wrap;
+  }
+  .sess-stat {
+    display:flex; align-items:center; gap:6px; font-size:13px; color:var(--t2);
+  }
+  .sess-stat .ss-n { font-weight:700; color:var(--t1); font-family:'JetBrains Mono',monospace; }
+  .sess-stat .ss-dot { width:8px; height:8px; border-radius:50%; display:inline-block; }
+
+  .sess-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:16px; }
   .sess {
-    background:var(--bg0); border:1px solid var(--border); border-radius:var(--rs);
-    padding:12px 14px; margin-bottom:8px; cursor:pointer;
+    background:var(--bg3); border:1px solid var(--border); border-radius:var(--r);
+    padding:16px 18px; cursor:pointer; transition:border-color .15s;
   }
   .sess:hover { border-color:var(--blue); }
   .sess.expanded { border-color:var(--border2); }
@@ -188,7 +357,7 @@
   @keyframes pr { 0%,100%{opacity:1} 50%{opacity:.5} }
   .sess-id { font-family:'JetBrains Mono',monospace; font-size:12px; color:var(--t2); flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .sess-risk { font-size:10px; font-weight:700; text-transform:uppercase; color:var(--t3); }
-  .sess-det { margin-top:10px; padding-top:10px; border-top:1px solid var(--border); font-size:12px; display:none; }
+  .sess-det { margin-top:12px; padding-top:12px; border-top:1px solid var(--border); font-size:12px; display:none; }
   .sess.expanded .sess-det { display:block; }
   .cpills { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:8px; }
   .cpill { font-size:10px; padding:2px 8px; border-radius:10px; background:var(--bg2); color:var(--t3); border:1px solid var(--border); }
@@ -199,10 +368,10 @@
   .dl li { padding:2px 0; color:var(--t3); font-family:'JetBrains Mono',monospace; font-size:11px; }
   .dl li::before { content:"\2192 "; color:var(--border2); }
 
-  /* Log */
-  .logp { margin-top:24px; background:var(--bg3); border:1px solid var(--border); border-radius:var(--r); overflow:hidden; }
+  /* Log panel */
+  .logp { background:var(--bg3); border:1px solid var(--border); border-radius:var(--r); overflow:hidden; }
   .logh { padding:12px 18px; border-bottom:1px solid var(--border); font-size:12px; font-weight:600; color:var(--t3); text-transform:uppercase; letter-spacing:.5px; }
-  .loge { max-height:180px; overflow-y:auto; font-family:'JetBrains Mono',monospace; font-size:12px; }
+  .loge { max-height:360px; overflow-y:auto; font-family:'JetBrains Mono',monospace; font-size:12px; }
   .le { padding:5px 18px; border-bottom:1px solid rgba(30,41,59,.3); display:flex; align-items:center; gap:10px; }
   .le .tm { color:var(--t3); font-size:11px; white-space:nowrap; }
   .le .tb { font-size:10px; font-weight:600; padding:2px 8px; border-radius:4px; text-transform:uppercase; white-space:nowrap; }
@@ -211,6 +380,24 @@
   .tb.ac { background:var(--purple-d); color:#c4b5fd; }
   .tb.df { background:var(--bg2); color:var(--t3); }
   .le .dt { color:var(--t3); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+  /* Severity badges */
+  .sev { font-size:10px; font-weight:700; padding:2px 8px; border-radius:4px; text-transform:uppercase; }
+  .sev.critical { background:var(--red-d); color:#fca5a5; }
+  .sev.high { background:var(--red-d); color:#fca5a5; }
+  .sev.medium { background:var(--amber-d); color:#fcd34d; }
+  .sev.low { background:var(--blue-d); color:#93c5fd; }
+
+  /* Token TTL */
+  .ttl-live { font-family:'JetBrains Mono',monospace; font-size:11px; }
+  .ttl-live.expiring { color:var(--red); }
+  .ttl-live.ok { color:var(--green); }
+
+  /* Scrollbar */
+  ::-webkit-scrollbar { width:6px; height:6px; }
+  ::-webkit-scrollbar-track { background:transparent; }
+  ::-webkit-scrollbar-thumb { background:var(--border2); border-radius:3px; }
+  ::-webkit-scrollbar-thumb:hover { background:var(--t3); }
 </style>
 </head>
 <body>
@@ -218,42 +405,186 @@
   <div class="logo"><div class="logo-icon">GK</div><div class="logo-text">Gatekeeper</div></div>
   <div class="hdr-pill" id="profileBanner"><span class="n" id="pN"></span><span class="d" id="pD"></span></div>
   <div class="hdr-right">
+    <span class="health-label" id="healthLabel"></span>
     <div class="conn"><span class="cdot" id="sDot"></span><span id="sTxt">connecting...</span></div>
   </div>
 </header>
-<div class="layout">
-  <div class="main">
+
+<div class="tab-bar">
+  <button class="tab-btn active" data-tab="dashboard" onclick="switchTab('dashboard')">Dashboard</button>
+  <button class="tab-btn" data-tab="approvals" onclick="switchTab('approvals')">Approvals <span class="tab-badge none" id="pendingBadge">0</span></button>
+  <button class="tab-btn" data-tab="policy" onclick="switchTab('policy')">Policy</button>
+  <button class="tab-btn" data-tab="audit" onclick="switchTab('audit')">Audit</button>
+  <button class="tab-btn" data-tab="sessions" onclick="switchTab('sessions')">Sessions</button>
+</div>
+
+<!-- TAB 1: DASHBOARD -->
+<div class="tab-pane active" id="tab-dashboard">
+  <div class="metrics-grid" id="dashMetrics"></div>
+  <div class="risk-summary">
+    <div class="sh"><h2>Risk Summary</h2></div>
+    <div class="risk-bar" id="dashRisk"></div>
+  </div>
+  <div class="logp" style="margin-top:16px">
+    <div class="logh">Recent Activity</div>
+    <div class="loge" id="dashLog"></div>
+  </div>
+</div>
+
+<!-- TAB 2: APPROVALS -->
+<div class="tab-pane" id="tab-approvals">
+  <div class="sub-tabs">
+    <button class="sub-tab active" data-sub="pending" onclick="switchSubTab('pending')">Pending</button>
+    <button class="sub-tab" data-sub="history" onclick="switchSubTab('history')">History</button>
+  </div>
+  <div class="sub-pane active" id="sub-pending">
     <div class="sh"><h2>Pending Approvals</h2><span class="cnt" id="aCnt">0</span></div>
     <div id="approvals"></div>
     <div class="rules-section" id="rulesSection" style="display:none">
       <div class="rules-title">Active Quick Rules</div>
       <div id="rulesList"></div>
     </div>
-    <div class="logp"><div class="logh">Event Stream</div><div class="loge" id="logE"></div></div>
   </div>
-  <div class="side">
-    <div class="side-title"><span class="di"></span>Session Exposure</div>
-    <div id="expSess"><div style="color:var(--t3);font-size:12px;padding:12px 0;">No active sessions</div></div>
+  <div class="sub-pane" id="sub-history">
+    <div class="sh"><h2>Decision History</h2></div>
+    <div class="audit-table-wrap" style="max-height:500px">
+      <table class="data-table">
+        <thead><tr><th>Time</th><th>Type</th><th>Tool</th><th>Target</th><th>Decision</th><th>Risk</th><th>Rule Hits</th></tr></thead>
+        <tbody id="historyBody"></tbody>
+      </table>
+    </div>
   </div>
 </div>
+
+<!-- TAB 3: POLICY -->
+<div class="tab-pane" id="tab-policy">
+  <div class="policy-grid" id="policyCards"></div>
+  <div class="sh" style="margin-top:8px"><h2>Security Advisories</h2></div>
+  <div class="audit-table-wrap" style="max-height:300px;margin-bottom:24px">
+    <table class="data-table">
+      <thead><tr><th>ID</th><th>Severity</th><th>Tool Pattern</th><th>Action</th><th>Description</th></tr></thead>
+      <tbody id="advisoriesBody"></tbody>
+    </table>
+  </div>
+  <div class="sh"><h2>Quarantine Log</h2></div>
+  <div class="audit-table-wrap" style="max-height:300px;margin-bottom:24px">
+    <table class="data-table">
+      <thead><tr><th>Time</th><th>Tool</th><th>Path</th><th>Reason</th><th>Rule Hits</th><th>Size</th></tr></thead>
+      <tbody id="quarantineBody"></tbody>
+    </table>
+  </div>
+  <div class="sh"><h2>Active Tokens</h2></div>
+  <div class="audit-table-wrap" style="max-height:300px">
+    <table class="data-table">
+      <thead><tr><th>Token ID</th><th>Session</th><th>Mode</th><th>Uses Left</th><th>TTL</th></tr></thead>
+      <tbody id="tokensBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- TAB 4: AUDIT -->
+<div class="tab-pane" id="tab-audit">
+  <div class="audit-banner" id="auditBanner">
+    <div class="ab-icon unknown">?</div>
+    <div class="ab-info"><div class="ab-title">Audit Chain</div><div class="ab-detail">Verifying...</div></div>
+    <button class="btn btn-s" onclick="verifyAudit()">Verify Now</button>
+    <button class="btn btn-blue" onclick="exportAudit()">Export JSON</button>
+  </div>
+  <div class="filter-bar">
+    <select id="auditTypeFilter" onchange="filterAudit()">
+      <option value="">All Types</option>
+      <option value="action_submitted">action_submitted</option>
+      <option value="decision_made">decision_made</option>
+      <option value="approval_requested">approval_requested</option>
+      <option value="approval_decided">approval_decided</option>
+      <option value="execution_result">execution_result</option>
+      <option value="token_issued">token_issued</option>
+      <option value="quick_rule_created">quick_rule_created</option>
+      <option value="quick_rule_removed">quick_rule_removed</option>
+      <option value="ruleset_loaded">ruleset_loaded</option>
+      <option value="request_rejected">request_rejected</option>
+    </select>
+    <input type="text" id="auditSearch" placeholder="Search audit entries..." oninput="filterAudit()">
+  </div>
+  <div class="audit-table-wrap" id="auditTableWrap">
+    <table class="data-table">
+      <thead><tr><th>Seq</th><th>Time</th><th>Type</th><th>Details</th><th>Hash</th><th></th></tr></thead>
+      <tbody id="auditBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- TAB 5: SESSIONS -->
+<div class="tab-pane" id="tab-sessions">
+  <div class="sess-summary-bar" id="sessSummary"></div>
+  <div class="sess-grid" id="sessGrid"></div>
+</div>
+
 <script>
 (function(){
   var API = location.origin;
+  var state = {
+    activeTab: 'dashboard',
+    activeSubTab: 'pending',
+    openGroups: {},
+    expandedSessions: {},
+    expCache: {},
+    activeRules: [],
+    health: null,
+    pendingCount: 0,
+    auditEntries: [],
+    tokensFetchedAt: 0,
+    tokensData: [],
+    sessionsData: [],
+    profileData: null,
+    rulesetData: null,
+    advisoriesData: [],
+    quarantineData: [],
+    auditVerify: null,
+    dashLog: []
+  };
+
+  // DOM refs
   var appEl = document.getElementById('approvals');
   var cntEl = document.getElementById('aCnt');
-  var logEl = document.getElementById('logE');
   var sDot = document.getElementById('sDot');
   var sTxt = document.getElementById('sTxt');
-  var expEl = document.getElementById('expSess');
   var rulesSection = document.getElementById('rulesSection');
   var rulesList = document.getElementById('rulesList');
-  var expCache = {};
-  var activeRules = [];
+  var pendingBadge = document.getElementById('pendingBadge');
+  var healthLabel = document.getElementById('healthLabel');
+  var dashLogEl = document.getElementById('dashLog');
 
   function stat(ok){ sDot.className='cdot '+(ok?'ok':'err'); sTxt.textContent=ok?'connected':'disconnected'; }
   function esc(s){ var d=document.createElement('div'); d.textContent=s||''; return d.innerHTML; }
 
-  // Human-friendly helpers
+  // ========================
+  // Tab switching
+  // ========================
+  window.switchTab = function(tab){
+    state.activeTab = tab;
+    document.querySelectorAll('.tab-btn').forEach(function(b){ b.classList.toggle('active', b.dataset.tab===tab); });
+    document.querySelectorAll('.tab-pane').forEach(function(p){ p.classList.toggle('active', p.id==='tab-'+tab); });
+    onTabActivated(tab);
+  };
+  window.switchSubTab = function(sub){
+    state.activeSubTab = sub;
+    document.querySelectorAll('.sub-tab').forEach(function(b){ b.classList.toggle('active', b.dataset.sub===sub); });
+    document.querySelectorAll('.sub-pane').forEach(function(p){ p.classList.toggle('active', p.id==='sub-'+sub); });
+    if(sub==='history') pollAuditHistory();
+  };
+
+  function onTabActivated(tab){
+    if(tab==='dashboard'){ pollHealth(); pollDashboard(); }
+    if(tab==='approvals'){ pollPending(); pollRules(); }
+    if(tab==='policy'){ pollProfile(); pollRulesets(); pollAdvisories(); pollQuarantine(); pollTokens(); pollRules(); }
+    if(tab==='audit'){ pollAuditTail(); verifyAudit(); }
+    if(tab==='sessions'){ pollSessions(); }
+  }
+
+  // ========================
+  // Shared helpers
+  // ========================
   function toolIcon(t){
     if(t==='fs.write') return ['W','write'];
     if(t==='fs.read') return ['R','read'];
@@ -290,20 +621,13 @@
     if(a.explanations&&a.explanations.length){
       return a.explanations.map(function(e){return e.long}).filter(Boolean).join(' ');
     }
-    var r=a.reason||'';
-    return r.replace(/_/g,' ');
+    return (a.reason||'').replace(/_/g,' ');
   }
   function summarizeGroup(items){
     var tools={};
-    items.forEach(function(a){
-      var t=a.action?a.action.tool:'?';
-      tools[t]=(tools[t]||0)+1;
-    });
+    items.forEach(function(a){ var t=a.action?a.action.tool:'?'; tools[t]=(tools[t]||0)+1; });
     var parts=[];
-    for(var t in tools){
-      var v=toolVerb(t).toLowerCase();
-      parts.push('<strong>'+tools[t]+'</strong> '+v+(tools[t]>1?'s':''));
-    }
+    for(var t in tools){ var v=toolVerb(t).toLowerCase(); parts.push('<strong>'+tools[t]+'</strong> '+v+(tools[t]>1?'s':'')); }
     return parts.join(', ');
   }
   function groupRisk(items){
@@ -314,239 +638,182 @@
     });
     return {trifecta:hasTri, injection:hasInj};
   }
-  function agentRiskClass(items){
-    var g=groupRisk(items);
-    if(g.trifecta) return 'crit';
-    return 'elev';
+  function agentRiskClass(items){ return groupRisk(items).trifecta?'crit':'elev'; }
+  function capLbl(c){
+    switch(c){case 'read_sensitive':return 'Read Sensitive';case 'ingested_untrusted':return 'External Content';case 'has_egress':return 'Network Egress';default:return c;}
+  }
+  function riskClr(l){return l==='critical'?'critical':l==='elevated'?'elevated':'clean';}
+  function permLevelStr(n){ return n===2?'ALLOW':n===1?'ASK':'DENY'; }
+  function permLevelClass(n){ return n===2?'allow':n===1?'ask':'deny'; }
+  function fmtTime(t){ if(!t) return '-'; return new Date(t).toLocaleTimeString(); }
+  function fmtDateTime(t){ if(!t) return '-'; var d=new Date(t); return d.toLocaleDateString()+' '+d.toLocaleTimeString(); }
+  function fmtBytes(n){ if(!n) return '0B'; if(n<1024) return n+'B'; if(n<1048576) return (n/1024).toFixed(1)+'KB'; return (n/1048576).toFixed(1)+'MB'; }
+  function fmtTTL(secs){
+    if(secs<=0) return 'expired';
+    if(secs<60) return secs+'s';
+    if(secs<3600) return Math.floor(secs/60)+'m '+secs%60+'s';
+    return Math.floor(secs/3600)+'h '+Math.floor((secs%3600)/60)+'m';
   }
 
-  // Suggest quick rules for a group
+  // ========================
+  // Quick rules suggestions
+  // ========================
   function suggestRules(agent, items){
     var suggestions=[];
     var tools={};
-    items.forEach(function(a){
-      if(!a.action) return;
-      var t=a.action.tool;
-      tools[t]=tools[t]||[];
-      tools[t].push(a);
-    });
+    items.forEach(function(a){ if(!a.action) return; var t=a.action.tool; tools[t]=tools[t]||[]; tools[t].push(a); });
     for(var t in tools){
       if(t==='fs.write'||t==='fs.delete'){
         suggestions.push({label:'Allow '+toolVerb(t).toLowerCase()+'s to /workspace', tool:t, path_pattern:'/workspace/**', session_id:''});
         suggestions.push({label:'Allow '+toolVerb(t).toLowerCase()+'s for this agent', tool:t, path_pattern:'/workspace/**', session_id:agent});
       }
       if(t==='net.fetch'){
-        // Find domains
         var domains={};
-        tools[t].forEach(function(a){
-          if(a.action&&a.action.url){
-            var m=a.action.url.match(/:\/\/([^\/]+)/);
-            if(m) domains[m[1]]=true;
-          }
-        });
-        for(var d in domains){
-          suggestions.push({label:'Allow fetching '+d, tool:'net.fetch', domain:d, session_id:''});
-        }
+        tools[t].forEach(function(a){ if(a.action&&a.action.url){ var m=a.action.url.match(/:\/\/([^\/]+)/); if(m) domains[m[1]]=true; } });
+        for(var d in domains) suggestions.push({label:'Allow fetching '+d, tool:'net.fetch', domain:d, session_id:''});
       }
     }
     return suggestions;
   }
 
+  // ========================
+  // Approvals rendering
+  // ========================
   function renderApprovals(list){
     if(!list||!list.length){
-      cntEl.textContent='0';
+      cntEl.textContent='0'; state.pendingCount=0; updatePendingBadge();
       appEl.innerHTML='<div class="empty"><div class="t">All clear</div><div class="s">No actions waiting for your review.</div></div>';
       return;
     }
-    cntEl.textContent=list.length;
-    // Group by session
+    cntEl.textContent=list.length; state.pendingCount=list.length; updatePendingBadge();
     var groups={}, order=[];
     list.forEach(function(a){
       var sid=a.action?(a.action.session_id||a.action.agent_id||'unknown'):'unknown';
       if(!groups[sid]){groups[sid]=[];order.push(sid);}
       groups[sid].push(a);
     });
-
     appEl.innerHTML=order.map(function(sid){
-      var items=groups[sid];
-      var gr=groupRisk(items);
-      var rc=agentRiskClass(items);
+      var items=groups[sid], gr=groupRisk(items), rc=agentRiskClass(items);
       var initial=sid.charAt(0).toUpperCase();
-
-      // Trifecta warning
       var triHTML='';
       if(gr.trifecta){
         var detail='This agent has read sensitive data, fetched external content, and has network access. Careful review recommended.';
-        if(expCache[sid]){
-          var e=expCache[sid];
-          var parts=[];
+        if(state.expCache[sid]){
+          var e=state.expCache[sid]; var parts=[];
           if(e.sensitive_files_accessed&&e.sensitive_files_accessed.length) parts.push('Read: '+e.sensitive_files_accessed.slice(0,2).join(', '));
           if(e.external_urls_contacted&&e.external_urls_contacted.length) parts.push('Fetched: '+e.external_urls_contacted.slice(0,2).join(', '));
           if(parts.length) detail=parts.join('. ')+'. Careful review recommended.';
         }
         triHTML='<div class="tri-warn"><span class="tri-icon">!</span><div><b>Triple Threat</b> &mdash; '+esc(detail)+'</div></div>';
       }
-
-      // Badges
       var badges='';
       if(gr.trifecta) badges+='<span class="badge tri">TRIFECTA</span>';
       if(gr.injection) badges+='<span class="badge inj">INJECTION</span>';
-
-      // Individual actions
       var actionsHTML=items.map(function(a){
-        var ac=a.action||{};
-        var ti=toolIcon(ac.tool);
-        var tgt=target(ac);
-        var why=friendlyWhy(a);
+        var ac=a.action||{}, ti=toolIcon(ac.tool), tgt=target(ac), why=friendlyWhy(a);
         if(a.injection_findings&&a.injection_findings.length){
           var snip=(a.injection_findings[0].snippet||'').substring(0,60);
           why+=' <span class="inj-warn">Injection: "'+esc(snip)+'"</span>';
         }
-        return '<div class="action-item">'
-          +'<div class="action-icon '+ti[1]+'">'+ti[0]+'</div>'
-          +'<div class="action-content">'
-          +'<div class="action-what">'+esc(toolVerb(ac.tool))+(tgt?' &mdash; <span class="action-target">'+esc(tgt)+'</span>':'')+'</div>'
-          +'<div class="action-why">'+why+'</div>'
-          +'</div>'
-          +'<div class="action-btns">'
-          +'<button class="btn btn-g" onclick="event.stopPropagation();approveOne(\''+esc(a.id)+'\')">Approve</button>'
-          +'<button class="btn btn-r" onclick="event.stopPropagation();denyOne(\''+esc(a.id)+'\')">Deny</button>'
-          +'</div></div>';
+        return '<div class="action-item"><div class="action-icon '+ti[1]+'">'+ti[0]+'</div>'
+          +'<div class="action-content"><div class="action-what">'+esc(toolVerb(ac.tool))+(tgt?' &mdash; <span class="action-target">'+esc(tgt)+'</span>':'')+'</div>'
+          +'<div class="action-why">'+why+'</div></div>'
+          +'<div class="action-btns"><button class="btn btn-g" onclick="event.stopPropagation();approveOne(\''+esc(a.id)+'\')">Approve</button>'
+          +'<button class="btn btn-r" onclick="event.stopPropagation();denyOne(\''+esc(a.id)+'\')">Deny</button></div></div>';
       }).join('');
-
-      // Group-level actions
       var ids=items.map(function(a){return a.id});
-      var idsJSON=esc(JSON.stringify(ids));
-
-      // Quick rule suggestions
-      var suggestions=suggestRules(sid, items);
-      var sugHTML='';
+      var idsJSON=JSON.stringify(ids).replace(/&/g,'&amp;').replace(/"/g,'&quot;');
+      var suggestions=suggestRules(sid, items), sugHTML='';
       if(suggestions.length){
         sugHTML='<span class="sep"></span><span class="quick-label">Quick rules:</span>';
         sugHTML+=suggestions.map(function(s){
           var payload=JSON.stringify({label:s.label, tool:s.tool, path_pattern:s.path_pattern||'', domain:s.domain||'', session_id:s.session_id||'', ttl_minutes:60});
-          return '<button class="btn btn-s" onclick="event.stopPropagation();createRule('+esc("'"+payload.replace(/'/g,"\\'")+"'")+')">'+esc(s.label)+'</button>';
+          var escaped=("'"+payload.replace(/'/g,"\\'")+"'").replace(/&/g,'&amp;').replace(/"/g,'&quot;');
+          return '<button class="btn btn-s" onclick="event.stopPropagation();createRule('+escaped+')">'+esc(s.label)+'</button>';
         }).join('');
       }
-
-      return '<div class="group'+(gr.trifecta?' trifecta':'')+'" id="grp-'+esc(sid)+'">'
+      var isOpen=state.openGroups[sid]?true:false;
+      return '<div class="group'+(gr.trifecta?' trifecta':'')+(isOpen?' open':'')+'" id="grp-'+esc(sid)+'">'
         +triHTML
         +'<div class="group-head" onclick="toggleGroup(\''+esc(sid)+'\')">'
         +'<div class="agent-ava '+rc+'">'+initial+'</div>'
-        +'<div class="group-info">'
-        +'<div class="group-agent">'+esc(sid)+'</div>'
-        +'<div class="group-summary">Requesting '+summarizeGroup(items)+'</div>'
-        +'</div>'
+        +'<div class="group-info"><div class="group-agent">'+esc(sid)+'</div>'
+        +'<div class="group-summary">Requesting '+summarizeGroup(items)+'</div></div>'
         +'<div class="group-badges">'+badges+'</div>'
         +'<span class="group-count">'+items.length+'</span>'
-        +'<span class="group-arrow">&#9656;</span>'
-        +'</div>'
+        +'<span class="group-arrow">&#9656;</span></div>'
         +'<div class="group-body">'+actionsHTML+'</div>'
         +'<div class="group-actions">'
         +'<button class="btn btn-g" onclick="event.stopPropagation();bulkAction('+idsJSON+',\'approve\')">Approve All '+items.length+'</button>'
         +'<button class="btn btn-r" onclick="event.stopPropagation();bulkAction('+idsJSON+',\'deny\')">Deny All</button>'
-        +sugHTML
-        +'</div></div>';
+        +sugHTML+'</div></div>';
     }).join('');
   }
 
+  function updatePendingBadge(){
+    if(state.pendingCount>0){ pendingBadge.textContent=state.pendingCount; pendingBadge.className='tab-badge warn'; }
+    else { pendingBadge.className='tab-badge none'; }
+  }
+
+  // ========================
+  // Global action handlers
+  // ========================
   window.toggleGroup=function(sid){
     var el=document.getElementById('grp-'+sid);
-    if(el) el.classList.toggle('open');
+    if(el){ el.classList.toggle('open'); state.openGroups[sid]=el.classList.contains('open'); }
   };
   window.approveOne=function(id){
     fetch(API+'/v1/approvals/'+id+'/approve',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({mode:'one_shot',ttl_seconds:300,uses:1})
-    }).then(function(){poll();});
+    }).then(function(){pollPending();});
   };
   window.denyOne=function(id){
-    fetch(API+'/v1/approvals/'+id+'/deny',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(function(){poll();});
+    fetch(API+'/v1/approvals/'+id+'/deny',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(function(){pollPending();});
   };
   window.bulkAction=function(idsStr,action){
     var ids=typeof idsStr==='string'?JSON.parse(idsStr):idsStr;
     fetch(API+'/v1/approvals/bulk',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({ids:ids,action:action})
-    }).then(function(){poll();});
+    }).then(function(r){return r.json();}).then(function(){pollPending();}).catch(function(err){console.error('Bulk error:',err);});
   };
   window.createRule=function(payloadStr){
     var payload=JSON.parse(payloadStr);
-    fetch(API+'/v1/rules/quick',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(payload)
-    }).then(function(r){return r.json();}).then(function(){pollRules();poll();});
+    fetch(API+'/v1/rules/quick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
+    .then(function(r){return r.json();}).then(function(){pollRules();pollPending();});
   };
   window.removeRule=function(id){
     fetch(API+'/v1/rules/quick?id='+id,{method:'DELETE'}).then(function(){pollRules();});
   };
 
+  // ========================
+  // Rules rendering
+  // ========================
   function renderRules(rules){
-    if(!rules||!rules.length){
-      rulesSection.style.display='none';
-      return;
-    }
+    if(!rules||!rules.length){ rulesSection.style.display='none'; return; }
     rulesSection.style.display='block';
     rulesList.innerHTML=rules.map(function(r){
       var exp=new Date(r.expires_at);
       var mins=Math.max(0,Math.round((exp-Date.now())/60000));
-      return '<div class="rule-card">'
-        +'<span class="dot"></span>'
+      return '<div class="rule-card"><span class="dot"></span>'
         +'<div class="info"><strong>'+esc(r.label||r.tool)+'</strong>'
         +(r.path_pattern?' &mdash; '+esc(r.path_pattern):'')
         +(r.domain?' &mdash; '+esc(r.domain):'')
-        +(r.session_id?' (agent: '+esc(r.session_id)+')':'')
-        +'</div>'
+        +(r.session_id?' (agent: '+esc(r.session_id)+')':'')+'</div>'
         +'<div class="meta">'+r.used_count+' uses &middot; '+mins+'m left</div>'
-        +'<button class="rm" onclick="removeRule(\''+esc(r.id)+'\')">remove</button>'
-        +'</div>';
+        +'<button class="rm" onclick="removeRule(\''+esc(r.id)+'\')">remove</button></div>';
     }).join('');
   }
 
-  function capLbl(c){
-    switch(c){case 'read_sensitive':return 'Read Sensitive';case 'ingested_untrusted':return 'External Content';case 'has_egress':return 'Network Egress';default:return c;}
-  }
-  function riskClr(l){return l==='critical'?'critical':l==='elevated'?'elevated':'clean';}
-
-  function renderExposure(sessions){
-    if(!sessions||!sessions.length){
-      expEl.innerHTML='<div style="color:var(--t3);font-size:12px;padding:12px 0;">No active sessions</div>';
-      return;
-    }
-    expEl.innerHTML=sessions.map(function(s){
-      var dc=riskClr(s.risk_level);
-      var caps=Object.keys(s.capabilities||{}).filter(function(k){return s.capabilities[k];});
-      var ch=caps.length?caps.map(function(c){return '<span class="cpill on">'+esc(capLbl(c))+'</span>';}).join(''):'<span class="cpill">None</span>';
-      var rl=s.trifecta?'TRIFECTA':(s.risk_level||'clean');
-      var tb=s.trifecta?' <span class="badge tri" style="font-size:9px;padding:1px 6px">TRIFECTA</span>':'';
-      var det='';
-      if(expCache[s.session_id]){
-        var e=expCache[s.session_id];
-        if(e.sensitive_files_accessed&&e.sensitive_files_accessed.length)
-          det+='<div class="ds"><h4>Sensitive Files</h4><ul class="dl">'+e.sensitive_files_accessed.map(function(f){return '<li>'+esc(f)+'</li>';}).join('')+'</ul></div>';
-        if(e.external_urls_contacted&&e.external_urls_contacted.length)
-          det+='<div class="ds"><h4>External URLs</h4><ul class="dl">'+e.external_urls_contacted.map(function(u){return '<li>'+esc(u)+'</li>';}).join('')+'</ul></div>';
-      }
-      return '<div class="sess" onclick="toggleSess(this,\''+esc(s.session_id)+'\')">'
-        +'<div class="sess-head"><span class="ri '+dc+'"></span><span class="sess-id">'+esc(s.session_id)+'</span>'+tb
-        +'<span class="sess-risk">'+esc(rl)+'</span></div>'
-        +'<div class="sess-det"><div class="cpills">'+ch+'</div>'+det+'</div></div>';
-    }).join('');
-  }
-  window.toggleSess=function(el,sid){
-    el.classList.toggle('expanded');
-    if(!expCache[sid]){
-      fetch(API+'/v1/sessions/'+sid+'/exposure').then(function(r){return r.json();}).then(function(d){
-        if(d.exposure){expCache[sid]=d.exposure;pollExposure();}
-      }).catch(function(){});
-    }
-  };
-
+  // ========================
+  // SSE event log
+  // ========================
   function evtBadge(t){
     if(t.indexOf('approval')>=0) return 'ap';
     if(t.indexOf('decision')>=0) return 'de';
     if(t.indexOf('action')>=0) return 'ac';
     return 'df';
   }
-  function addLog(evt){
-    var e=document.createElement('div'); e.className='le';
+  function renderLogEntry(evt){
     var time=new Date(evt.time).toLocaleTimeString();
     var bc=evtBadge(evt.type);
     var det='';
@@ -556,46 +823,523 @@
       if(evt.data.decision) det+=' \u2192 '+evt.data.decision;
       if(evt.data.quick_rule_label) det+=' ('+evt.data.quick_rule_label+')';
     }
-    e.innerHTML='<span class="tm">'+time+'</span><span class="tb '+bc+'">'+evt.type.replace(/_/g,' ')+'</span><span class="dt">'+esc(det)+'</span>';
-    logEl.insertBefore(e,logEl.firstChild);
-    while(logEl.children.length>80) logEl.removeChild(logEl.lastChild);
+    return '<span class="tm">'+time+'</span><span class="tb '+bc+'">'+evt.type.replace(/_/g,' ')+'</span><span class="dt">'+esc(det)+'</span>';
+  }
+  function addLog(evt){
+    state.dashLog.unshift(evt);
+    if(state.dashLog.length>80) state.dashLog.length=80;
+    var e=document.createElement('div'); e.className='le';
+    e.innerHTML=renderLogEntry(evt);
+    dashLogEl.insertBefore(e,dashLogEl.firstChild);
+    while(dashLogEl.children.length>80) dashLogEl.removeChild(dashLogEl.lastChild);
   }
 
-  function poll(){
+  // ========================
+  // Dashboard rendering
+  // ========================
+  function renderDashboard(){
+    var h = state.health || {};
+    var healthOk = h.ok ? 'OK' : 'Down';
+    var sandbox = h.sandbox || '-';
+    var version = (h.ruleset && h.ruleset.version) || '-';
+    var channel = (h.ruleset && h.ruleset.channel) || '-';
+    var sessCount = state.sessionsData.length;
+    var cleanCount=0, elevCount=0, critCount=0, triCount=0;
+    state.sessionsData.forEach(function(s){
+      if(s.trifecta) triCount++;
+      if(s.risk_level==='critical') critCount++;
+      else if(s.risk_level==='elevated') elevCount++;
+      else cleanCount++;
+    });
+    var tokenCount = state.tokensData.length;
+    var ruleCount = state.activeRules.length;
+    var quarCount = state.quarantineData.length;
+    var cards = [
+      {label:'System Health', value:healthOk, sub:'Sandbox: '+sandbox+' &middot; v'+version, icon:'health', iconText:h.ok?'\u2713':'!'},
+      {label:'Pending Approvals', value:state.pendingCount, sub:state.pendingCount===0?'All clear':'Needs review', icon:'pending', iconText:'\u23F3'},
+      {label:'Active Sessions', value:sessCount, sub:cleanCount+' clean, '+elevCount+' elevated, '+critCount+' critical', icon:'sessions', iconText:'S'},
+      {label:'Active Tokens', value:tokenCount, sub:tokenCount===0?'None issued':'Across sessions', icon:'tokens', iconText:'T'},
+      {label:'Quick Rules', value:ruleCount, sub:ruleCount===0?'None active':'Auto-approving', icon:'rules', iconText:'R'},
+      {label:'Quarantine', value:quarCount, sub:quarCount===0?'Clean':'Items quarantined', icon:'quarantine', iconText:'Q'}
+    ];
+    document.getElementById('dashMetrics').innerHTML = cards.map(function(c){
+      return '<div class="metric-card"><div class="mc-label">'+c.label+'</div>'
+        +'<div class="mc-value">'+c.value+'</div>'
+        +'<div class="mc-sub">'+c.sub+'</div>'
+        +'<div class="mc-icon '+c.icon+'">'+c.iconText+'</div></div>';
+    }).join('');
+    var riskHTML = '<div class="risk-chip"><span class="rc-dot clean"></span><span class="rc-n">'+cleanCount+'</span> Clean</div>'
+      +'<div class="risk-chip"><span class="rc-dot elevated"></span><span class="rc-n">'+elevCount+'</span> Elevated</div>'
+      +'<div class="risk-chip"><span class="rc-dot critical"></span><span class="rc-n">'+critCount+'</span> Critical</div>';
+    if(triCount>0) riskHTML += '<div class="risk-chip"><span class="badge tri" style="font-size:9px;padding:1px 6px">TRIFECTA</span><span class="rc-n">'+triCount+'</span></div>';
+    if(state.advisoriesData.length>0) riskHTML += '<div class="risk-chip"><span class="rc-n">'+state.advisoriesData.length+'</span> Advisories</div>';
+    document.getElementById('dashRisk').innerHTML = riskHTML;
+    if(h.ok) healthLabel.textContent = 'v'+version+' | '+sandbox;
+    else healthLabel.textContent = '';
+  }
+
+  // ========================
+  // History (decisions from audit)
+  // ========================
+  function renderHistory(entries){
+    var body = document.getElementById('historyBody');
+    var rows = [];
+    entries.forEach(function(raw){
+      var e = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if(e.type!=='decision_made' && e.type!=='approval_decided') return;
+      var d = e.data || {};
+      var tool = d.tool || (d.action && d.action.tool) || '-';
+      var tgt = d.action ? target(d.action) : (d.path||d.url||'');
+      var decision = d.decision || d.status || '-';
+      var dClass = (decision==='ALLOW'||decision==='approved')?'decision-allow':(decision==='DENY'||decision==='denied')?'decision-deny':'decision-ask';
+      var risk = d.risk || '-';
+      var ruleHits = (d.rule_hits || []).join(', ') || '-';
+      rows.push('<tr><td class="mono">'+fmtDateTime(e.time)+'</td>'
+        +'<td>'+esc(e.type.replace(/_/g,' '))+'</td>'
+        +'<td>'+esc(tool)+'</td>'
+        +'<td class="mono" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+esc(tgt)+'">'+esc(tgt)+'</td>'
+        +'<td class="'+dClass+'">'+esc(decision)+'</td>'
+        +'<td>'+esc(risk)+'</td>'
+        +'<td class="mono" style="font-size:10px">'+esc(ruleHits)+'</td></tr>');
+    });
+    body.innerHTML = rows.length ? rows.join('') : '<tr><td colspan="7" style="text-align:center;color:var(--t3);padding:24px">No decisions recorded yet</td></tr>';
+  }
+
+  // ========================
+  // Policy rendering
+  // ========================
+  function renderPolicy(){
+    var html = '';
+    var p = state.profileData;
+    var rs = state.rulesetData;
+
+    // Profile + Ruleset card
+    html += '<div class="policy-card"><h3>Profile &amp; Ruleset</h3>';
+    if(p && p.active){
+      html += '<div class="kv-row"><div class="kv-k">Profile</div><div class="kv-v">'+esc(p.name)+'</div></div>';
+      html += '<div class="kv-row"><div class="kv-k">Description</div><div class="kv-v">'+esc(p.description)+'</div></div>';
+    } else {
+      html += '<div class="kv-row"><div class="kv-k">Profile</div><div class="kv-v" style="color:var(--t3)">None (using rulepack)</div></div>';
+    }
+    if(rs && rs.metadata){
+      var m = rs.metadata;
+      html += '<div class="kv-row"><div class="kv-k">Version</div><div class="kv-v">'+esc(m.Version||m.version||'-')+'</div></div>';
+      html += '<div class="kv-row"><div class="kv-k">Channel</div><div class="kv-v">'+esc(m.Channel||m.channel||'-')+'</div></div>';
+      html += '<div class="kv-row"><div class="kv-k">Description</div><div class="kv-v">'+esc(m.Description||m.description||'-')+'</div></div>';
+    }
+    html += '</div>';
+
+    // Tool permission matrix
+    html += '<div class="policy-card"><h3>Tool Permissions</h3>';
+    if(p && p.active && p.tools){
+      var toolNames = ['shell.exec','fs.read','fs.write','fs.delete','net.fetch'];
+      toolNames.forEach(function(tn){
+        var tp = p.tools[tn] || {Level:0};
+        var lvl = tp.Level !== undefined ? tp.Level : 0;
+        html += '<div class="perm-row"><span class="perm-tool">'+esc(tn)+'</span>'
+          +'<span class="perm-level '+permLevelClass(lvl)+'">'+permLevelStr(lvl)+'</span></div>';
+        var c = tp.Constraints || {};
+        var parts = [];
+        if(c.AllowedArgv0 && c.AllowedArgv0.length) parts.push('argv0: '+c.AllowedArgv0.map(function(x){return '<code>'+esc(x)+'</code>';}).join(', '));
+        if(c.AllowedPaths && c.AllowedPaths.length) parts.push('paths: '+c.AllowedPaths.map(function(x){return '<code>'+esc(x)+'</code>';}).join(', '));
+        if(c.Domains && c.Domains.length) parts.push('domains: '+c.Domains.map(function(x){return '<code>'+esc(x)+'</code>';}).join(', '));
+        if(parts.length) html += '<div class="perm-constraints" style="padding-left:10px;padding-bottom:4px">'+parts.join(' &middot; ')+'</div>';
+      });
+    } else {
+      html += '<div style="font-size:12px;color:var(--t3)">Using rulepack policy (no profile)</div>';
+    }
+    html += '</div>';
+
+    // Git permissions
+    html += '<div class="policy-card"><h3>Git Permissions</h3>';
+    if(p && p.active && p.git){
+      var g = p.git;
+      ['Commit','Push','PR'].forEach(function(op){
+        var lvl = g[op] !== undefined ? g[op] : 0;
+        html += '<div class="perm-row"><span class="perm-tool">git.'+op.toLowerCase()+'</span>'
+          +'<span class="perm-level '+permLevelClass(lvl)+'">'+permLevelStr(lvl)+'</span></div>';
+      });
+      if(g.BlockedBranches && g.BlockedBranches.length){
+        html += '<div style="margin-top:8px;font-size:12px;color:var(--t3)">Blocked: '+g.BlockedBranches.map(function(b){
+          return '<code style="font-family:\'JetBrains Mono\',monospace;font-size:10px;background:var(--bg0);padding:1px 5px;border-radius:3px;color:var(--red)">'+esc(b)+'</code>';
+        }).join(', ')+'</div>';
+      }
+    } else {
+      html += '<div style="font-size:12px;color:var(--t3)">Using rulepack defaults</div>';
+    }
+    html += '</div>';
+
+    // Trifecta + Budget
+    html += '<div class="policy-card"><h3>Detection &amp; Budget</h3>';
+    if(p && p.active){
+      html += '<div class="kv-row"><div class="kv-k">Trifecta</div><div class="kv-v">'+(p.trifecta?'<span style="color:var(--green)">Enabled</span>':'<span style="color:var(--t3)">Disabled</span>')+'</div></div>';
+      if(p.budget){
+        var b = p.budget;
+        if(b.MaxCostUSD||b.max_cost_usd) html += '<div class="kv-row"><div class="kv-k">Max Cost</div><div class="kv-v">$'+(b.MaxCostUSD||b.max_cost_usd||0).toFixed(2)+'</div></div>';
+        if(b.MaxInputTokens||b.max_input_tokens) html += '<div class="kv-row"><div class="kv-k">Max Input</div><div class="kv-v">'+(b.MaxInputTokens||b.max_input_tokens||0).toLocaleString()+' tokens</div></div>';
+        if(b.MaxOutputTokens||b.max_output_tokens) html += '<div class="kv-row"><div class="kv-k">Max Output</div><div class="kv-v">'+(b.MaxOutputTokens||b.max_output_tokens||0).toLocaleString()+' tokens</div></div>';
+        if(!b.MaxCostUSD && !b.max_cost_usd && !b.MaxInputTokens && !b.max_input_tokens) html += '<div style="font-size:12px;color:var(--t3)">No budget limits configured</div>';
+      } else {
+        html += '<div style="font-size:12px;color:var(--t3);margin-top:4px">No budget configured</div>';
+      }
+    } else {
+      html += '<div style="font-size:12px;color:var(--t3)">Using rulepack defaults</div>';
+    }
+    html += '</div>';
+    document.getElementById('policyCards').innerHTML = html;
+
+    // Advisories table
+    var advBody = document.getElementById('advisoriesBody');
+    if(!state.advisoriesData.length){
+      advBody.innerHTML='<tr><td colspan="5" style="text-align:center;color:var(--t3);padding:24px">No advisories loaded</td></tr>';
+    } else {
+      advBody.innerHTML = state.advisoriesData.map(function(a){
+        return '<tr><td class="mono">'+esc(a.id)+'</td>'
+          +'<td><span class="sev '+(a.severity||'low')+'">'+esc(a.severity||'?')+'</span></td>'
+          +'<td class="mono">'+esc(a.tool_pattern)+'</td>'
+          +'<td><span class="perm-level '+(a.action==='DENY'?'deny':a.action==='ASK'?'ask':'allow')+'">'+esc(a.action)+'</span></td>'
+          +'<td>'+esc(a.description)+'</td></tr>';
+      }).join('');
+    }
+
+    // Quarantine table
+    var qBody = document.getElementById('quarantineBody');
+    if(!state.quarantineData.length){
+      qBody.innerHTML='<tr><td colspan="6" style="text-align:center;color:var(--t3);padding:24px">No quarantined items</td></tr>';
+    } else {
+      qBody.innerHTML = state.quarantineData.map(function(q){
+        return '<tr><td class="mono">'+fmtDateTime(q.time)+'</td>'
+          +'<td>'+esc(q.tool)+'</td>'
+          +'<td class="mono" style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+esc(q.path)+'">'+esc(q.path)+'</td>'
+          +'<td>'+esc(q.reason)+'</td>'
+          +'<td class="mono" style="font-size:10px">'+esc((q.rule_hits||[]).join(', '))+'</td>'
+          +'<td class="mono">'+fmtBytes(q.size||0)+'</td></tr>';
+      }).join('');
+    }
+    renderTokensTable();
+  }
+
+  function renderTokensTable(){
+    var tBody = document.getElementById('tokensBody');
+    if(!state.tokensData.length){
+      tBody.innerHTML='<tr><td colspan="5" style="text-align:center;color:var(--t3);padding:24px">No active tokens</td></tr>';
+      return;
+    }
+    var now = Date.now();
+    tBody.innerHTML = state.tokensData.map(function(t){
+      var issuedMs = new Date(t.issued_at).getTime();
+      var expiresMs = issuedMs + (t.ttl_seconds * 1000);
+      var remainSecs = Math.max(0, Math.floor((expiresMs - now) / 1000));
+      var ttlClass = remainSecs < 60 ? 'expiring' : 'ok';
+      return '<tr><td class="mono" style="max-width:100px;overflow:hidden;text-overflow:ellipsis" title="'+esc(t.token_id)+'">'+esc(t.token_id.substring(0,12))+'...</td>'
+        +'<td class="mono" style="max-width:100px;overflow:hidden;text-overflow:ellipsis" title="'+esc(t.session_id)+'">'+esc(t.session_id)+'</td>'
+        +'<td>'+esc(t.mode)+'</td>'
+        +'<td>'+t.uses_remaining+'</td>'
+        +'<td><span class="ttl-live '+ttlClass+'">'+fmtTTL(remainSecs)+'</span></td></tr>';
+    }).join('');
+  }
+
+  // Token TTL countdown
+  setInterval(function(){
+    if(state.activeTab === 'policy' && state.tokensData.length > 0) renderTokensTable();
+  }, 1000);
+
+  // ========================
+  // Audit rendering
+  // ========================
+  function renderAuditTable(){
+    var body = document.getElementById('auditBody');
+    var typeFilter = document.getElementById('auditTypeFilter').value;
+    var searchVal = document.getElementById('auditSearch').value.toLowerCase();
+    var filtered = state.auditEntries.filter(function(raw){
+      var e = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if(typeFilter && e.type !== typeFilter) return false;
+      if(searchVal && JSON.stringify(e).toLowerCase().indexOf(searchVal) < 0) return false;
+      return true;
+    });
+    if(!filtered.length){
+      body.innerHTML='<tr><td colspan="6" style="text-align:center;color:var(--t3);padding:24px">No matching audit entries</td></tr>';
+      return;
+    }
+    body.innerHTML = filtered.map(function(raw, idx){
+      var e = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      var d = e.data || {};
+      var det = '';
+      if(d.tool) det = d.tool;
+      else if(d.action && d.action.tool) det = d.action.tool;
+      if(d.decision) det += ' \u2192 '+d.decision;
+      if(d.risk) det += ' ['+d.risk+']';
+      if(d.reason) det += ' ('+d.reason+')';
+      var hash = (e.entry_hash||'').substring(0,12);
+      var rawJSON = JSON.stringify(e, null, 2);
+      return '<tr><td class="mono">'+esc(''+(e.seq||''))+'</td>'
+        +'<td class="mono">'+fmtDateTime(e.time)+'</td>'
+        +'<td>'+esc(e.type||'').replace(/_/g,' ')+'</td>'
+        +'<td style="max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+esc(det)+'">'+esc(det)+'</td>'
+        +'<td class="mono" style="font-size:10px" title="'+esc(e.entry_hash||'')+'">'+esc(hash)+'</td>'
+        +'<td><span class="audit-expand" onclick="toggleAuditDetail('+idx+')">details</span></td></tr>'
+        +'<tr><td colspan="6" style="padding:0"><div class="audit-detail" id="audit-det-'+idx+'">'+esc(rawJSON)+'</div></td></tr>';
+    }).join('');
+  }
+
+  window.toggleAuditDetail = function(idx){
+    var el = document.getElementById('audit-det-'+idx);
+    if(el) el.classList.toggle('open');
+  };
+  window.filterAudit = function(){ renderAuditTable(); };
+
+  function renderAuditBanner(){
+    var banner = document.getElementById('auditBanner');
+    var v = state.auditVerify;
+    if(!v){
+      banner.innerHTML = '<div class="ab-icon unknown">?</div><div class="ab-info"><div class="ab-title">Audit Chain</div><div class="ab-detail">Not yet verified</div></div>'
+        +'<button class="btn btn-s" onclick="verifyAudit()">Verify Now</button><button class="btn btn-blue" onclick="exportAudit()">Export JSON</button>';
+      return;
+    }
+    var icon = v.valid ? '<div class="ab-icon valid">\u2713</div>' : '<div class="ab-icon invalid">!</div>';
+    var title = v.valid ? 'Audit Chain Verified' : 'Audit Chain Invalid';
+    var detail = v.valid
+      ? (v.entries||0)+' entries &middot; Chain: '+(v.chain_id||'-').substring(0,12)+'... &middot; Last: '+(v.last_hash||'-').substring(0,12)+'...'
+      : 'Error: '+(v.error||'unknown error');
+    banner.innerHTML = icon+'<div class="ab-info"><div class="ab-title">'+title+'</div><div class="ab-detail">'+detail+'</div></div>'
+      +'<button class="btn btn-s" onclick="verifyAudit()">Verify Now</button><button class="btn btn-blue" onclick="exportAudit()">Export JSON</button>';
+  }
+
+  window.verifyAudit = function(){
+    fetch(API+'/v1/audit/verify').then(function(r){return r.json();}).then(function(d){
+      state.auditVerify = d; renderAuditBanner();
+    }).catch(function(){});
+  };
+
+  window.exportAudit = function(){
+    fetch(API+'/v1/audit/export?limit=1000').then(function(r){return r.json();}).then(function(d){
+      var blob = new Blob([JSON.stringify(d, null, 2)], {type:'application/json'});
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = 'gatekeeper-audit-export.json';
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }).catch(function(e){console.error('Export failed:',e);});
+  };
+
+  // ========================
+  // Sessions rendering
+  // ========================
+  function renderSessions(){
+    var sessions = state.sessionsData;
+    var total=sessions.length, clean=0, elev=0, crit=0, tri=0;
+    sessions.forEach(function(s){
+      if(s.trifecta) tri++;
+      if(s.risk_level==='critical') crit++;
+      else if(s.risk_level==='elevated') elev++;
+      else clean++;
+    });
+    document.getElementById('sessSummary').innerHTML =
+      '<div class="sess-stat"><span class="ss-n">'+total+'</span> Sessions</div>'
+      +'<div class="sess-stat"><span class="ss-dot" style="background:var(--t3)"></span><span class="ss-n">'+clean+'</span> Clean</div>'
+      +'<div class="sess-stat"><span class="ss-dot" style="background:var(--amber)"></span><span class="ss-n">'+elev+'</span> Elevated</div>'
+      +'<div class="sess-stat"><span class="ss-dot" style="background:var(--red)"></span><span class="ss-n">'+crit+'</span> Critical</div>'
+      +(tri>0?'<div class="sess-stat"><span class="badge tri" style="font-size:9px;padding:1px 6px">TRIFECTA</span><span class="ss-n">'+tri+'</span></div>':'');
+    if(!sessions.length){
+      document.getElementById('sessGrid').innerHTML='<div class="empty" style="grid-column:1/-1"><div class="t">No active sessions</div><div class="s">Sessions appear when agents connect.</div></div>';
+      return;
+    }
+    document.getElementById('sessGrid').innerHTML = sessions.map(function(s){
+      var dc = riskClr(s.risk_level);
+      var caps = Object.keys(s.capabilities||{}).filter(function(k){return s.capabilities[k];});
+      var ch = caps.length ? caps.map(function(c){return '<span class="cpill on">'+esc(capLbl(c))+'</span>';}).join('') : '<span class="cpill">None</span>';
+      var rl = s.trifecta ? 'TRIFECTA' : (s.risk_level||'clean');
+      var tb = s.trifecta ? ' <span class="badge tri" style="font-size:9px;padding:1px 6px">TRIFECTA</span>' : '';
+      var det = '';
+      if(state.expCache[s.session_id]){
+        var e = state.expCache[s.session_id];
+        if(e.sensitive_files_accessed && e.sensitive_files_accessed.length)
+          det += '<div class="ds"><h4>Sensitive Files</h4><ul class="dl">'+e.sensitive_files_accessed.map(function(f){return '<li>'+esc(f)+'</li>';}).join('')+'</ul></div>';
+        if(e.external_urls_contacted && e.external_urls_contacted.length)
+          det += '<div class="ds"><h4>External URLs</h4><ul class="dl">'+e.external_urls_contacted.map(function(u){return '<li>'+esc(u)+'</li>';}).join('')+'</ul></div>';
+        if(e.egress_attempts && e.egress_attempts.length)
+          det += '<div class="ds"><h4>Egress Attempts</h4><ul class="dl">'+e.egress_attempts.map(function(a){return '<li>'+esc(a)+'</li>';}).join('')+'</ul></div>';
+        if(e.events && e.events.length){
+          det += '<div class="ds"><h4>Capability Timeline</h4><ul class="dl">'+e.events.slice(0,20).map(function(ev){
+            return '<li>'+fmtTime(ev.time)+' '+esc(ev.capability)+' via '+esc(ev.tool)+(ev.detail?' '+esc(ev.detail):'')+'</li>';
+          }).join('')+'</ul></div>';
+        }
+      }
+      var isExp = state.expandedSessions[s.session_id] ? true : false;
+      return '<div class="sess'+(isExp?' expanded':'')+'" onclick="toggleSess(this,\''+esc(s.session_id)+'\')">'
+        +'<div class="sess-head"><span class="ri '+dc+'"></span><span class="sess-id">'+esc(s.session_id)+'</span>'+tb
+        +'<span class="sess-risk">'+esc(rl)+'</span></div>'
+        +'<div class="sess-det"><div class="cpills">'+ch+'</div>'+det+'</div></div>';
+    }).join('');
+  }
+
+  window.toggleSess = function(el, sid){
+    el.classList.toggle('expanded');
+    state.expandedSessions[sid] = el.classList.contains('expanded');
+    if(!state.expCache[sid]){
+      fetch(API+'/v1/sessions/'+sid+'/exposure').then(function(r){return r.json();}).then(function(d){
+        if(d.exposure){ state.expCache[sid] = d.exposure; renderSessions(); }
+      }).catch(function(){});
+    }
+  };
+
+  // ========================
+  // Polling functions
+  // ========================
+  function pollPending(){
     fetch(API+'/v1/approvals/pending')
       .then(function(r){stat(true);return r.json();})
       .then(function(d){renderApprovals(d.approvals);})
       .catch(function(){stat(false);});
   }
-  function pollExposure(){
-    fetch(API+'/v1/sessions/exposure').then(function(r){return r.json();}).then(function(d){renderExposure(d.sessions);}).catch(function(){});
+  function pollPendingCount(){
+    fetch(API+'/v1/approvals/pending')
+      .then(function(r){stat(true);return r.json();})
+      .then(function(d){
+        state.pendingCount = (d.approvals||[]).length;
+        updatePendingBadge();
+        if(state.activeTab==='approvals' && state.activeSubTab==='pending') renderApprovals(d.approvals);
+      })
+      .catch(function(){stat(false);});
+  }
+  function pollSessions(){
+    fetch(API+'/v1/sessions/exposure').then(function(r){return r.json();}).then(function(d){
+      state.sessionsData = d.sessions || [];
+      if(state.activeTab==='sessions') renderSessions();
+      if(state.activeTab==='dashboard') renderDashboard();
+    }).catch(function(){});
   }
   function pollRules(){
-    fetch(API+'/v1/rules/quick').then(function(r){return r.json();}).then(function(d){activeRules=d.rules||[];renderRules(activeRules);}).catch(function(){});
+    fetch(API+'/v1/rules/quick').then(function(r){return r.json();}).then(function(d){
+      state.activeRules = d.rules || [];
+      renderRules(state.activeRules);
+    }).catch(function(){});
   }
   function pollProfile(){
     fetch(API+'/v1/profile').then(function(r){return r.json();}).then(function(d){
-      if(d.active){document.getElementById('profileBanner').style.display='flex';document.getElementById('pN').textContent=d.name;document.getElementById('pD').textContent=d.description;}
+      state.profileData = d;
+      if(d.active){ document.getElementById('profileBanner').style.display='flex'; document.getElementById('pN').textContent=d.name; document.getElementById('pD').textContent=d.description; }
+      if(state.activeTab==='policy') renderPolicy();
     }).catch(function(){});
   }
-
-  function connectSSE(){
-    var es=new EventSource(API+'/v1/events');
-    es.onopen=function(){stat(true);};
-    es.onmessage=function(e){
-      try{
-        var evt=JSON.parse(e.data); addLog(evt);
-        if(evt.type==='approval_requested'||evt.type==='approval_decided') poll();
-        if(evt.type==='action_submitted'||evt.type==='decision_made') pollExposure();
-        if(evt.type==='quick_rule_created'||evt.type==='quick_rule_removed') pollRules();
-      }catch(ex){}
-    };
-    es.onerror=function(){stat(false);es.close();setTimeout(connectSSE,3000);};
+  function pollRulesets(){
+    fetch(API+'/v1/rulesets').then(function(r){return r.json();}).then(function(d){
+      state.rulesetData = d;
+      if(state.activeTab==='policy') renderPolicy();
+    }).catch(function(){});
+  }
+  function pollHealth(){
+    fetch(API+'/healthz').then(function(r){return r.json();}).then(function(d){
+      state.health = d;
+      if(state.activeTab==='dashboard') renderDashboard();
+    }).catch(function(){});
+  }
+  function pollAdvisories(){
+    fetch(API+'/v1/advisories').then(function(r){return r.json();}).then(function(d){
+      state.advisoriesData = d.advisories || [];
+      if(state.activeTab==='policy') renderPolicy();
+      if(state.activeTab==='dashboard') renderDashboard();
+    }).catch(function(){});
+  }
+  function pollQuarantine(){
+    fetch(API+'/v1/quarantine').then(function(r){return r.json();}).then(function(d){
+      state.quarantineData = d.entries || [];
+      if(state.activeTab==='policy') renderPolicy();
+      if(state.activeTab==='dashboard') renderDashboard();
+    }).catch(function(){});
+  }
+  function pollTokens(){
+    fetch(API+'/v1/tokens/active').then(function(r){return r.json();}).then(function(d){
+      state.tokensData = d.tokens || [];
+      state.tokensFetchedAt = Date.now();
+      if(state.activeTab==='policy') renderTokensTable();
+      if(state.activeTab==='dashboard') renderDashboard();
+    }).catch(function(){});
+  }
+  function pollAuditTail(){
+    fetch(API+'/v1/audit/tail?n=200').then(function(r){return r.json();}).then(function(d){
+      state.auditEntries = d.entries || [];
+      if(state.activeTab==='audit') renderAuditTable();
+    }).catch(function(){});
+  }
+  function pollAuditHistory(){
+    fetch(API+'/v1/audit/tail?n=200').then(function(r){return r.json();}).then(function(d){
+      renderHistory(d.entries || []);
+    }).catch(function(){});
+  }
+  function pollDashboard(){
+    pollSessions(); pollTokens(); pollQuarantine(); pollAdvisories();
   }
 
-  poll(); pollProfile(); pollExposure(); pollRules();
-  setInterval(poll,5000); setInterval(pollExposure,10000); setInterval(pollRules,30000);
+  // ========================
+  // SSE
+  // ========================
+  function connectSSE(){
+    var es = new EventSource(API+'/v1/events');
+    es.onopen = function(){ stat(true); };
+    es.onmessage = function(e){
+      try {
+        var evt = JSON.parse(e.data);
+        addLog(evt);
+        if(evt.type==='approval_requested' || evt.type==='approval_decided') pollPendingCount();
+        if(evt.type==='action_submitted' || evt.type==='decision_made'){
+          if(state.activeTab==='sessions' || state.activeTab==='dashboard') pollSessions();
+        }
+        if(evt.type==='quick_rule_created' || evt.type==='quick_rule_removed') pollRules();
+        if(state.activeTab==='audit'){
+          state.auditEntries.push(JSON.stringify(evt));
+          renderAuditTable();
+        }
+      } catch(ex){}
+    };
+    es.onerror = function(){ stat(false); es.close(); setTimeout(connectSSE, 3000); };
+  }
+
+  // ========================
+  // Master polling interval (5s tick)
+  // ========================
+  var tickCount = 0;
+  function masterPoll(){
+    tickCount++;
+    pollPendingCount();
+    if(tickCount % 6 === 0) pollHealth();
+    var tab = state.activeTab;
+    if(tab === 'dashboard'){
+      if(tickCount % 2 === 0) pollSessions();
+      if(tickCount % 6 === 0){ pollRules(); pollQuarantine(); }
+      if(tickCount % 12 === 0) pollAdvisories();
+    }
+    if(tab === 'approvals'){
+      if(tickCount % 6 === 0) pollRules();
+    }
+    if(tab === 'policy'){
+      if(tickCount % 12 === 0){ pollProfile(); pollRulesets(); pollAdvisories(); }
+      if(tickCount % 6 === 0){ pollQuarantine(); pollRules(); }
+      if(tickCount % 2 === 0) pollTokens();
+    }
+    if(tab === 'audit'){
+      if(tickCount % 3 === 0) pollAuditTail();
+      if(tickCount % 12 === 0) verifyAudit();
+    }
+    if(tab === 'sessions'){
+      if(tickCount % 2 === 0) pollSessions();
+    }
+  }
+
+  // ========================
+  // Startup
+  // ========================
+  pollHealth();
+  pollProfile();
+  pollPendingCount();
+  pollSessions();
+  pollRules();
+  pollAdvisories();
+  pollQuarantine();
+  pollTokens();
+  renderDashboard();
   connectSSE();
+  setInterval(masterPoll, 5000);
 })();
 </script>
 </body>

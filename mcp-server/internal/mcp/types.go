@@ -126,11 +126,12 @@ type ApprovalInfo struct {
 }
 
 type SubmitResponse struct {
-	Decision   string         `json:"decision"`
-	Risk       string         `json:"risk"`
-	Reason     string         `json:"reason"`
-	RuleHits   []string       `json:"rule_hits"`
-	ActionHash string         `json:"action_hash,omitempty"`
-	ApprovalID string         `json:"approval_id,omitempty"`
-	Result     map[string]any `json:"result,omitempty"`
+	Decision          string         `json:"decision"`
+	Risk              string         `json:"risk"`
+	Reason            string         `json:"reason"`
+	RuleHits          []string       `json:"rule_hits"`
+	ActionHash        string         `json:"action_hash,omitempty"`
+	ApprovalID        string         `json:"approval_id,omitempty"`
+	Result            map[string]any `json:"result,omitempty"`
+	InjectionFindings any            `json:"injection_findings,omitempty"`
 }

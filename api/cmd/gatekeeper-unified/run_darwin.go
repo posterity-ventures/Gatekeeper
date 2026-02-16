@@ -21,6 +21,7 @@ const agentSandboxProfile = `(version 1)
 (allow network* (local udp "*:*"))
 (allow network* (local tcp "localhost:*"))
 (allow network* (remote tcp "localhost:%d"))
+(allow network* (remote tcp "*:443"))
 `
 
 func buildAgentSandboxCmd(binary, workspace, tmpDir string, gkPort int, args ...string) *exec.Cmd {

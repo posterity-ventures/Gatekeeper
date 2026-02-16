@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -60,6 +61,7 @@ type Config struct {
 	IntegrityInterval      int    // seconds
 	AdvisoryFeedURL        string
 	AdvisoryAllowedDomains string // comma-separated
+	AdminSecret            string // GKU_ADMIN_SECRET — required for mutation endpoints
 }
 
 func main() {
@@ -91,6 +93,9 @@ func main() {
 	}
 
 	cfg := loadConfig()
+	if cfg.AdminSecret == "" {
+		log.Println("WARNING: GKU_ADMIN_SECRET not set — admin API endpoints are unauthenticated")
+	}
 
 	server, handler, err := buildServer(cfg)
 	if err != nil {
@@ -282,15 +287,18 @@ func buildServer(cfg Config) (*UnifiedServer, http.Handler, error) {
 	}
 
 	mux := http.NewServeMux()
+	adminWrap := func(h http.HandlerFunc) http.HandlerFunc {
+		return withAdminAuth(cfg.AdminSecret, h)
+	}
 	mux.Handle("/mcp", mcpHandler)
 	mux.HandleFunc("/v1/actions/submit", server.handleSubmit)
 	mux.HandleFunc("/v1/approvals/pending", server.handlePendingApprovals)
-	mux.HandleFunc("/v1/approvals/", server.handleApprovalDecision)
+	mux.HandleFunc("/v1/approvals/", adminWrap(server.handleApprovalDecision))
 	mux.HandleFunc("/v1/tokens/validate", server.handleTokenValidate)
 	mux.HandleFunc("/v1/tokens/active", server.handleTokensActive)
 	mux.HandleFunc("/v1/events", server.handleEvents)
 	mux.HandleFunc("/v1/rulesets", server.handleRulesets)
-	mux.HandleFunc("/v1/rulesets/reload", server.handleRulesetsReload)
+	mux.HandleFunc("/v1/rulesets/reload", adminWrap(server.handleRulesetsReload))
 	mux.HandleFunc("/v1/profile", server.handleProfile)
 	mux.HandleFunc("/v1/profiles", server.handleProfiles)
 	mux.HandleFunc("/v1/budget", server.handleBudget)
@@ -300,13 +308,13 @@ func buildServer(cfg Config) (*UnifiedServer, http.Handler, error) {
 	mux.HandleFunc("/v1/audit/verify", server.handleAuditVerify)
 	mux.HandleFunc("/v1/audit/export", server.handleAuditExport)
 	mux.HandleFunc("/v1/audit/tail", server.handleAuditTail)
-	mux.HandleFunc("/v1/advisories", server.handleAdvisories)
-	mux.HandleFunc("/v1/rules/quick", server.handleQuickRules)
-	mux.HandleFunc("/v1/approvals/bulk", server.handleBulkApprovalAction)
+	mux.HandleFunc("/v1/advisories", adminWrap(server.handleAdvisories))
+	mux.HandleFunc("/v1/rules/quick", adminWrap(server.handleQuickRules))
+	mux.HandleFunc("/v1/approvals/bulk", adminWrap(server.handleBulkApprovalAction))
 	mux.HandleFunc("/v1/quarantine", server.handleQuarantine)
 	mux.HandleFunc("/healthz", server.handleHealthz)
 	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
-	mux.Handle("/ui/", http.StripPrefix("/ui/", http.FileServer(http.FS(uiFS))))
+	mux.Handle("/ui/", http.StripPrefix("/ui/", noCacheHandler(http.FileServer(http.FS(uiFS)))))
 
 	return server, withCORS(mux), nil
 }
@@ -393,7 +401,7 @@ func loadConfig() Config {
 		secret = hex.EncodeToString(buf)
 	}
 	return Config{
-		Addr:            envOr("GKU_ADDR", ":8080"),
+		Addr:            envOr("GKU_ADDR", "127.0.0.1:8080"),
 		RulepackDir:     envOr("GKU_RULEPACK_DIR", "./rulepacks/default"),
 		PubKeyPath:      envOr("GKU_PUBKEY_PATH", "./rulepacks/dev-pubkey/public.pem"),
 		AuditPath:       envOr("GKU_AUDIT_PATH", "./audit.jsonl"),
@@ -416,6 +424,7 @@ func loadConfig() Config {
 		IntegrityInterval:      envIntOr("GKU_INTEGRITY_INTERVAL", 30),
 		AdvisoryFeedURL:        envOr("GKU_ADVISORY_FEED_URL", ""),
 		AdvisoryAllowedDomains: envOr("GKU_ADVISORY_ALLOWED_DOMAINS", ""),
+		AdminSecret:            envOr("GKU_ADMIN_SECRET", ""),
 	}
 }
 
@@ -463,10 +472,38 @@ func envFloatOr(key string, fallback float64) float64 {
 	return parsed
 }
 
+func withAdminAuth(secret string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if secret == "" {
+			next(w, r)
+			return
+		}
+		if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+			next(w, r)
+			return
+		}
+		provided := r.Header.Get("X-GK-Admin-Secret")
+		if !hmac.Equal([]byte(provided), []byte(secret)) {
+			writeJSONError(w, http.StatusUnauthorized, "admin_secret_required")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func noCacheHandler(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Set("Expires", "0")
+		next.ServeHTTP(w, r)
+	})
+}
+
 func withCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-GK-Token")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-GK-Token, X-GK-Admin-Secret")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

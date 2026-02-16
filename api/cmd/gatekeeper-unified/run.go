@@ -205,7 +205,7 @@ func prepareOpenClawEnv(gkPort int, workspace, pluginDir string) (string, func()
 		},
 		"tools": map[string]any{
 			"deny":  []string{"group:openclaw"},
-			"allow": []string{"gk.shell.exec", "gk.fs.read", "gk.fs.write", "gk.net.fetch"},
+			"allow": []string{"gk_shell_exec", "gk_fs_read", "gk_fs_write", "gk_net_fetch"},
 		},
 	}
 
@@ -283,11 +283,18 @@ func launchOpenClaw(ctx context.Context, rc RunConfig, tmpDir string, gkPort int
 	agentTmpDir := filepath.Join(tmpDir, "tmp")
 	os.MkdirAll(agentTmpDir, 0755)
 
-	cmd.Env = append(os.Environ(),
+	env := append(os.Environ(),
 		"OPENCLAW_HOME="+tmpDir,
 		"OPENCLAW_CONFIG_PATH="+filepath.Join(tmpDir, "openclaw.json"),
 		"TMPDIR="+agentTmpDir,
 	)
+	// Forward API keys to the sandboxed process if set
+	for _, key := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY"} {
+		if v := os.Getenv(key); v != "" {
+			env = append(env, key+"="+v)
+		}
+	}
+	cmd.Env = env
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
