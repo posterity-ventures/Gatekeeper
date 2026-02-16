@@ -281,6 +281,18 @@ func (s *UnifiedServer) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		"action_hash": actionHash,
 		"action":      sanitizeAction(action),
 	})
+	// Derive a display-friendly target for the History view.
+	// Order: path > URL > argv. The UI-side target() function handles
+	// additional fields (commit_message, pr_title, branch) not covered here.
+	var decisionTarget string
+	switch {
+	case action.Path != "":
+		decisionTarget = action.Path
+	case action.URL != "":
+		decisionTarget = action.Method + " " + action.URL
+	case len(action.Argv) > 0:
+		decisionTarget = strings.Join(action.Argv, " ")
+	}
 	decisionEvent := map[string]any{
 		"action_hash":   actionHash,
 		"decision":      decision,
@@ -289,6 +301,8 @@ func (s *UnifiedServer) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		"reason":        result.Reason,
 		"token_present": tokenPresent,
 		"token_used":    tokenUsed,
+		"tool":          action.Tool,
+		"target":        decisionTarget,
 	}
 	if tokenUsed {
 		decisionEvent["token_id"] = tokenID
@@ -674,8 +688,43 @@ func (s *UnifiedServer) handleRulesets(w http.ResponseWriter, r *http.Request) {
 	}
 	s.policyMu.RLock()
 	meta := s.meta
+	eng := s.engine
+	var cfg policy.PolicyConfig
+	if eng != nil {
+		// Shallow copy of Config; safe because reload replaces the entire Engine (never mutates in place).
+		cfg = eng.Config
+	}
+	hasEngine := eng != nil
 	s.policyMu.RUnlock()
-	writeJSON(w, map[string]any{"metadata": meta})
+
+	resp := map[string]any{"metadata": meta}
+	if hasEngine {
+		resp["policy"] = map[string]any{
+			"allow": map[string]any{
+				"shell_exec": map[string]any{"argv0": cfg.Allow.ShellExec.Argv0},
+				"fs_read":    map[string]any{"paths": cfg.Allow.FsRead.Paths},
+				"fs_write":   map[string]any{"paths": cfg.Allow.FsWrite.Paths},
+				"fs_delete":  map[string]any{"paths": cfg.Allow.FsDelete.Paths},
+				"net_fetch":  map[string]any{"domains": cfg.Allow.NetFetch.Domains, "methods": cfg.Allow.NetFetch.Methods},
+			},
+			"blocked": map[string]any{
+				"sensitive_paths": cfg.Blocked.SensitivePaths,
+				"shell_argv0":    cfg.Blocked.ShellExecArgv0,
+				"shell_patterns": cfg.Blocked.ShellExecPatterns,
+			},
+			"git": map[string]any{
+				"commit_level":    cfg.Git.CommitLevel,
+				"push_level":      cfg.Git.PushLevel,
+				"pr_level":        cfg.Git.PRLevel,
+				"blocked_branches": cfg.Git.BlockedBranches,
+			},
+			"trifecta": map[string]any{
+				"enabled":  cfg.TrifectaDetection.Enabled,
+				"decision": cfg.TrifectaDetection.Decision,
+			},
+		}
+	}
+	writeJSON(w, resp)
 }
 
 func (s *UnifiedServer) handleRulesetsReload(w http.ResponseWriter, r *http.Request) {

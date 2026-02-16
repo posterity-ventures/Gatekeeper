@@ -349,6 +349,29 @@ func TestRulesetsReload(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("expected 200, got %d", rec.Code)
 	}
+	var resp map[string]any
+	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resp["metadata"] == nil {
+		t.Fatal("expected metadata in response")
+	}
+	if resp["policy"] == nil {
+		t.Fatal("expected policy in response")
+	}
+	pol, ok := resp["policy"].(map[string]any)
+	if !ok {
+		t.Fatal("policy should be a map")
+	}
+	if pol["allow"] == nil {
+		t.Fatal("expected allow in policy")
+	}
+	if pol["git"] == nil {
+		t.Fatal("expected git in policy")
+	}
+	if pol["trifecta"] == nil {
+		t.Fatal("expected trifecta in policy")
+	}
 }
 
 // --- New feature tests ---
@@ -1022,9 +1045,29 @@ func TestParseRunArgs(t *testing.T) {
 			want: RunConfig{Agent: "openclaw", Workspace: ".", PluginDir: "/tmp/plugin"},
 		},
 		{
-			name:    "missing agent",
-			args:    []string{"--workspace", "/tmp"},
-			wantErr: true,
+			name: "no agent (server-only mode)",
+			args: []string{"--workspace", "/tmp"},
+			want: RunConfig{Agent: "", Workspace: "/tmp"},
+		},
+		{
+			name: "claude-code agent",
+			args: []string{"--agent", "claude-code", "--workspace", "/tmp/project"},
+			want: RunConfig{Agent: "claude-code", Workspace: "/tmp/project"},
+		},
+		{
+			name: "cline agent",
+			args: []string{"--agent", "cline"},
+			want: RunConfig{Agent: "cline", Workspace: "."},
+		},
+		{
+			name: "aider agent",
+			args: []string{"--agent", "aider", "--port", "9090"},
+			want: RunConfig{Agent: "aider", Workspace: ".", Port: 9090},
+		},
+		{
+			name: "continue agent",
+			args: []string{"--agent", "continue"},
+			want: RunConfig{Agent: "continue", Workspace: "."},
 		},
 		{
 			name:    "unsupported agent",
@@ -1034,6 +1077,21 @@ func TestParseRunArgs(t *testing.T) {
 		{
 			name:    "agent flag without value",
 			args:    []string{"--agent"},
+			wantErr: true,
+		},
+		{
+			name:    "workspace flag without value",
+			args:    []string{"--workspace"},
+			wantErr: true,
+		},
+		{
+			name:    "port non-numeric",
+			args:    []string{"--agent", "openclaw", "--port", "abc"},
+			wantErr: true,
+		},
+		{
+			name:    "unknown flag",
+			args:    []string{"--agent", "openclaw", "--verbose"},
 			wantErr: true,
 		},
 	}
@@ -1064,6 +1122,29 @@ func TestParseRunArgs(t *testing.T) {
 			}
 			if got.PluginDir != tt.want.PluginDir {
 				t.Errorf("PluginDir = %q, want %q", got.PluginDir, tt.want.PluginDir)
+			}
+		})
+	}
+}
+
+func TestAgentCategory(t *testing.T) {
+	tests := []struct {
+		agent    string
+		expected string
+	}{
+		{"openclaw", "managed"},
+		{"claude-code", "mcp"},
+		{"cline", "mcp"},
+		{"continue", "mcp"},
+		{"aider", "rest"},
+		{"", "mcp"},           // default for empty (server-only mode)
+		{"unknown", "mcp"},    // default for unknown
+	}
+	for _, tt := range tests {
+		t.Run(tt.agent, func(t *testing.T) {
+			got := agentCategory(tt.agent)
+			if got != tt.expected {
+				t.Errorf("agentCategory(%q) = %q, want %q", tt.agent, got, tt.expected)
 			}
 		})
 	}
@@ -2172,5 +2253,110 @@ func TestDefaultBindAddress(t *testing.T) {
 	cfg := loadConfig()
 	if cfg.Addr != "127.0.0.1:8080" {
 		t.Fatalf("expected default bind to 127.0.0.1:8080, got %s", cfg.Addr)
+	}
+}
+
+func TestRulesetsNilEngine(t *testing.T) {
+	server := testServer(t)
+	server.engine = nil
+	req := httptest.NewRequest(http.MethodGet, "/v1/rulesets", nil)
+	rec := httptest.NewRecorder()
+	server.handleRulesets(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	var resp map[string]any
+	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resp["policy"] != nil {
+		t.Fatal("expected no policy field when engine is nil")
+	}
+}
+
+func TestSupportedAgentsHaveCategoryMapping(t *testing.T) {
+	for agent := range supportedAgents {
+		cat := agentCategory(agent)
+		if cat != "managed" && cat != "mcp" && cat != "rest" {
+			t.Errorf("agentCategory(%q) returned unknown category %q", agent, cat)
+		}
+	}
+}
+
+func TestDecisionMadeToolTarget(t *testing.T) {
+	tests := []struct {
+		name       string
+		action     map[string]any
+		wantTool   string
+		wantTarget string
+	}{
+		{
+			name:       "argv-based target",
+			action:     map[string]any{"tool": "shell.exec", "argv": []string{"ls", "-la"}},
+			wantTool:   "shell.exec",
+			wantTarget: "ls -la",
+		},
+		{
+			name:       "path-based target",
+			action:     map[string]any{"tool": "fs.read", "path": "/etc/passwd"},
+			wantTool:   "fs.read",
+			wantTarget: "/etc/passwd",
+		},
+		{
+			name:       "url-based target",
+			action:     map[string]any{"tool": "net.fetch", "url": "https://example.com/api", "method": "GET"},
+			wantTool:   "net.fetch",
+			wantTarget: "GET https://example.com/api",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := testServer(t)
+			// Submit the action to generate audit events
+			submitAction(t, server, tt.action)
+
+			// Export audit entries and find the decision_made event
+			req := httptest.NewRequest(http.MethodGet, "/v1/audit/export?since=0&limit=100", nil)
+			rec := httptest.NewRecorder()
+			server.handleAuditExport(rec, req)
+			if rec.Code != 200 {
+				t.Fatalf("audit export returned %d", rec.Code)
+			}
+			var resp map[string]any
+			if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+				t.Fatalf("decode audit export: %v", err)
+			}
+			entries, ok := resp["entries"].([]any)
+			if !ok {
+				t.Fatal("expected entries array")
+			}
+
+			var found bool
+			for _, raw := range entries {
+				entry, ok := raw.(map[string]any)
+				if !ok {
+					continue
+				}
+				if entry["type"] != "decision_made" {
+					continue
+				}
+				data, ok := entry["data"].(map[string]any)
+				if !ok {
+					continue
+				}
+				if data["tool"] != tt.wantTool {
+					t.Errorf("tool = %v, want %q", data["tool"], tt.wantTool)
+				}
+				if data["target"] != tt.wantTarget {
+					t.Errorf("target = %v, want %q", data["target"], tt.wantTarget)
+				}
+				found = true
+				break
+			}
+			if !found {
+				t.Fatal("no decision_made event found in audit log")
+			}
+		})
 	}
 }

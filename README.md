@@ -11,9 +11,9 @@ runner with audit and metrics.
 
 ## Who This Is For
 
-- Teams running local or self-hosted agent workflows that need policy controls.
+- Teams running AI coding agents (Claude Code, Cline, Continue, Aider, OpenClaw) that need policy controls.
 - Security-minded engineering organizations that want deterministic enforcement.
-- Builders integrating MCP/OpenClaw-style tool calling with approval workflows.
+- Builders integrating MCP or REST-based tool calling with approval workflows.
 
 ## What Gatekeeper Gives You
 
@@ -37,26 +37,33 @@ Critical invariants:
 ./scripts/sign-rulepack.sh
 ```
 
-2) Configure local secrets.
+2) Start Gatekeeper with your agent of choice.
 
 ```bash
-cp .env.example .env
-./scripts/rotate_dev_secret.sh
+# Claude Code
+gatekeeper run --agent claude-code --workspace /path/to/your/project
+
+# Cline
+gatekeeper run --agent cline --workspace /path/to/your/project
+
+# Aider
+gatekeeper run --agent aider --workspace /path/to/your/project
+
+# Continue
+gatekeeper run --agent continue --workspace /path/to/your/project
+
+# OpenClaw (managed mode)
+gatekeeper run --agent openclaw --workspace /path/to/your/project
+
+# Server-only (connect any agent manually)
+gatekeeper run --workspace /path/to/your/project
 ```
 
-3) Run one-command bootstrap (stack start + OpenClaw hardening + doctor).
+3) Follow the printed instructions to connect your agent, then open the approval UI.
 
-```bash
-scripts/gatekeeper_bootstrap.sh \
-  --workspace-root "/path/to/your/project" \
-  --openclaw-config "${HOME}/.openclaw/openclaw.json"
-```
-
-4) Open the UI/API/MCP endpoints.
-
-- UI: `http://localhost:3000`
-- API: `http://localhost:8080`
-- MCP: `http://localhost:8081/mcp`
+- UI: `http://127.0.0.1:<PORT>/ui/`
+- API: `http://127.0.0.1:<PORT>/v1/`
+- MCP: `http://127.0.0.1:<PORT>/mcp`
 
 ## Pilot / Support
 
@@ -77,7 +84,26 @@ constraints. Enforcement does not rely on prompt instructions.
 
 ## Integration Paths
 
-### OpenClaw (Local / Containerized)
+### MCP Agents (Claude Code, Cline, Continue)
+
+Connect directly to Gatekeeper's MCP endpoint over HTTP transport. No bridge or plugin needed.
+
+- Claude Code: `claude mcp add --transport http gatekeeper http://127.0.0.1:<PORT>/mcp`
+- Cline: Add to `cline_mcp_settings.json`
+- Continue: Add to `~/.continue/config.json`
+- MCP methods: `tools/list`, `tools/call`, `approvals/wait`
+- Guides: `docs/INTEGRATION_CLAUDE_CODE.md`, `docs/INTEGRATION_CLINE.md`, `docs/INTEGRATION_CONTINUE.md`
+
+### REST Agents (Aider)
+
+Agents without MCP support use the REST API directly.
+
+- Endpoint: `POST /v1/actions/submit`
+- Guide: `docs/INTEGRATION_AIDER.md`
+
+### OpenClaw (Managed Mode)
+
+Launched as a sandboxed child process with automatic plugin configuration.
 
 - Local hardening and validation scripts:
   - `scripts/gatekeeper_bootstrap.sh`
@@ -87,11 +113,11 @@ constraints. Enforcement does not rely on prompt instructions.
   - `scripts/gatekeeper_doctor.sh --format json`
 - Guide: `docs/OPENCLAW_INTEGRATION.md`
 
-### MCP JSON-RPC
+### Direct API / MCP Proxy
 
-- Endpoint: `POST /mcp` at `http://localhost:8081/mcp`
-- Methods: `tools/list`, `tools/call`, `approvals/wait`
-- Integration examples and constraints: `docs/MCP_PROXY.md`
+- MCP endpoint: `POST /mcp`
+- REST endpoint: `POST /v1/actions/submit`
+- Integration details: `docs/MCP_PROXY.md`
 
 ### JS SDK
 

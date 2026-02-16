@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gatekeeper</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%233b82f6'/><text x='50' y='68' font-size='52' font-weight='700' text-anchor='middle' fill='white' font-family='sans-serif'>GK</text></svg>">
 <style>
   @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
   :root {
@@ -89,11 +90,13 @@
   .metrics-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:16px; margin-bottom:24px; }
   .metric-card {
     background:var(--bg3); border:1px solid var(--border); border-radius:var(--r);
-    padding:18px 20px; position:relative; overflow:hidden;
+    padding:18px 20px; position:relative; overflow:hidden; transition:border-color .15s;
   }
+  .metric-card[data-tab] { cursor:pointer; }
+  .metric-card[data-tab]:hover { border-color:var(--blue); }
   .metric-card .mc-label { font-size:11px; font-weight:600; color:var(--t3); text-transform:uppercase; letter-spacing:.8px; margin-bottom:8px; }
   .metric-card .mc-value { font-size:28px; font-weight:700; font-family:'JetBrains Mono',monospace; }
-  .metric-card .mc-sub { font-size:11px; color:var(--t3); margin-top:4px; }
+  .metric-card .mc-sub { font-size:11px; color:var(--t2); margin-top:4px; }
   .metric-card .mc-icon {
     position:absolute; top:14px; right:16px; width:32px; height:32px;
     border-radius:8px; display:flex; align-items:center; justify-content:center;
@@ -393,6 +396,17 @@
   .ttl-live.expiring { color:var(--red); }
   .ttl-live.ok { color:var(--green); }
 
+  /* Toast notifications */
+  .toast-container { position:fixed; bottom:24px; right:24px; z-index:200; display:flex; flex-direction:column; gap:8px; }
+  .toast {
+    padding:10px 18px; border-radius:var(--rs); font-size:13px; font-weight:500;
+    box-shadow:0 4px 16px rgba(0,0,0,.4); animation:toast-in .25s ease;
+    max-width:380px; word-break:break-word;
+  }
+  .toast.error { background:var(--red-d); color:#fca5a5; border:1px solid var(--red); }
+  .toast.success { background:var(--green-d); color:#86efac; border:1px solid var(--green); }
+  @keyframes toast-in { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
+
   /* Scrollbar */
   ::-webkit-scrollbar { width:6px; height:6px; }
   ::-webkit-scrollbar-track { background:transparent; }
@@ -520,9 +534,23 @@
   <div class="sess-grid" id="sessGrid"></div>
 </div>
 
+<div class="toast-container" id="toastContainer"></div>
 <script>
 (function(){
   var API = location.origin;
+  function showToast(msg, type){
+    var c=document.getElementById('toastContainer');
+    var t=document.createElement('div'); t.className='toast '+(type||'error'); t.textContent=msg;
+    c.appendChild(t);
+    setTimeout(function(){ t.style.opacity='0'; t.style.transition='opacity .3s'; setTimeout(function(){c.removeChild(t);},300); }, 4000);
+  }
+  // Shared fetch wrapper — rejects on non-2xx HTTP status
+  function apiFetch(url, opts){
+    return fetch(url, opts).then(function(r){
+      if(!r.ok) throw new Error('HTTP '+r.status+' '+r.statusText);
+      return r;
+    });
+  }
   var state = {
     activeTab: 'dashboard',
     activeSubTab: 'pending',
@@ -565,14 +593,28 @@
     state.activeTab = tab;
     document.querySelectorAll('.tab-btn').forEach(function(b){ b.classList.toggle('active', b.dataset.tab===tab); });
     document.querySelectorAll('.tab-pane').forEach(function(p){ p.classList.toggle('active', p.id==='tab-'+tab); });
+    var hash = tab==='dashboard' ? '' : '#'+tab+(state.activeSubTab&&tab==='approvals'&&state.activeSubTab!=='pending'?'/'+state.activeSubTab:'');
+    history.replaceState(null, '', hash || location.pathname);
     onTabActivated(tab);
   };
   window.switchSubTab = function(sub){
     state.activeSubTab = sub;
     document.querySelectorAll('.sub-tab').forEach(function(b){ b.classList.toggle('active', b.dataset.sub===sub); });
     document.querySelectorAll('.sub-pane').forEach(function(p){ p.classList.toggle('active', p.id==='sub-'+sub); });
+    if(state.activeTab==='approvals') history.replaceState(null, '', '#approvals'+(sub!=='pending'?'/'+sub:''));
     if(sub==='history') pollAuditHistory();
   };
+  // Restore tab from URL hash on load
+  function restoreFromHash(){
+    var h = location.hash.replace('#','');
+    if(!h) return;
+    var parts = h.split('/');
+    var tab = parts[0];
+    if(['dashboard','approvals','policy','audit','sessions'].indexOf(tab)>=0){
+      switchTab(tab);
+      if(parts[1] && tab==='approvals' && ['pending','history'].indexOf(parts[1])>=0) switchSubTab(parts[1]);
+    }
+  }
 
   function onTabActivated(tab){
     if(tab==='dashboard'){ pollHealth(); pollDashboard(); }
@@ -628,7 +670,18 @@
     items.forEach(function(a){ var t=a.action?a.action.tool:'?'; tools[t]=(tools[t]||0)+1; });
     var parts=[];
     for(var t in tools){ var v=toolVerb(t).toLowerCase(); parts.push('<strong>'+tools[t]+'</strong> '+v+(tools[t]>1?'s':'')); }
-    return parts.join(', ');
+    var summary = parts.join(', ');
+    // Show first target path/URL as preview
+    var firstTarget = '';
+    for(var i=0;i<items.length;i++){
+      var tgt=target(items[i].action);
+      if(tgt){ firstTarget=tgt; break; }
+    }
+    if(firstTarget){
+      var preview = firstTarget.length>60 ? firstTarget.substring(0,57)+'...' : firstTarget;
+      summary += ' &mdash; <span class="action-target" style="font-size:11px">'+esc(preview)+'</span>';
+    }
+    return summary;
   }
   function groupRisk(items){
     var hasTri=false, hasInj=false;
@@ -648,6 +701,24 @@
   function fmtTime(t){ if(!t) return '-'; return new Date(t).toLocaleTimeString(); }
   function fmtDateTime(t){ if(!t) return '-'; var d=new Date(t); return d.toLocaleDateString()+' '+d.toLocaleTimeString(); }
   function fmtBytes(n){ if(!n) return '0B'; if(n<1024) return n+'B'; if(n<1048576) return (n/1024).toFixed(1)+'KB'; return (n/1048576).toFixed(1)+'MB'; }
+  function timeAgo(ts){
+    if(!ts) return '';
+    var ms = Date.now() - new Date(ts).getTime();
+    if(ms<0) ms=0;
+    var secs=Math.floor(ms/1000);
+    if(secs<60) return secs+'s ago';
+    var mins=Math.floor(secs/60);
+    if(mins<60) return mins+'m ago';
+    var hrs=Math.floor(mins/60);
+    return hrs+'h '+mins%60+'m ago';
+  }
+  function timeAgoClass(ts){
+    if(!ts) return '';
+    var mins=(Date.now()-new Date(ts).getTime())/60000;
+    if(mins>15) return 'color:var(--red)';
+    if(mins>5) return 'color:var(--amber)';
+    return 'color:var(--t3)';
+  }
   function fmtTTL(secs){
     if(secs<=0) return 'expired';
     if(secs<60) return secs+'s';
@@ -715,7 +786,7 @@
           var snip=(a.injection_findings[0].snippet||'').substring(0,60);
           why+=' <span class="inj-warn">Injection: "'+esc(snip)+'"</span>';
         }
-        return '<div class="action-item"><div class="action-icon '+ti[1]+'">'+ti[0]+'</div>'
+        return '<div class="action-item"><div class="action-icon '+ti[1]+'">'+esc(ti[0])+'</div>'
           +'<div class="action-content"><div class="action-what">'+esc(toolVerb(ac.tool))+(tgt?' &mdash; <span class="action-target">'+esc(tgt)+'</span>':'')+'</div>'
           +'<div class="action-why">'+why+'</div></div>'
           +'<div class="action-btns"><button class="btn btn-g" onclick="event.stopPropagation();approveOne(\''+esc(a.id)+'\')">Approve</button>'
@@ -732,12 +803,15 @@
           return '<button class="btn btn-s" onclick="event.stopPropagation();createRule('+escaped+')">'+esc(s.label)+'</button>';
         }).join('');
       }
-      var isOpen=state.openGroups[sid]?true:false;
+      var isOpen=state.openGroups[sid]!==undefined?state.openGroups[sid]:(items.length<=2);
+      var oldest = items.reduce(function(min,a){var t=a.created_at||a.requested_at||'';return t&&(!min||t<min)?t:min;}, '');
+      var agoStr = oldest ? timeAgo(oldest) : '';
+      var agoStyle = oldest ? timeAgoClass(oldest) : '';
       return '<div class="group'+(gr.trifecta?' trifecta':'')+(isOpen?' open':'')+'" id="grp-'+esc(sid)+'">'
         +triHTML
         +'<div class="group-head" onclick="toggleGroup(\''+esc(sid)+'\')">'
         +'<div class="agent-ava '+rc+'">'+initial+'</div>'
-        +'<div class="group-info"><div class="group-agent">'+esc(sid)+'</div>'
+        +'<div class="group-info"><div class="group-agent">'+esc(sid)+(agoStr?' <span style="font-size:11px;font-weight:400;'+agoStyle+'">'+esc(agoStr)+'</span>':'')+'</div>'
         +'<div class="group-summary">Requesting '+summarizeGroup(items)+'</div></div>'
         +'<div class="group-badges">'+badges+'</div>'
         +'<span class="group-count">'+items.length+'</span>'
@@ -763,26 +837,29 @@
     if(el){ el.classList.toggle('open'); state.openGroups[sid]=el.classList.contains('open'); }
   };
   window.approveOne=function(id){
-    fetch(API+'/v1/approvals/'+id+'/approve',{method:'POST',headers:{'Content-Type':'application/json'},
+    apiFetch(API+'/v1/approvals/'+id+'/approve',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({mode:'one_shot',ttl_seconds:300,uses:1})
-    }).then(function(){pollPending();});
+    }).then(function(){pollPending();}).catch(function(err){console.error('Approve failed:',err);showToast('Approve failed: '+err.message);});
   };
   window.denyOne=function(id){
-    fetch(API+'/v1/approvals/'+id+'/deny',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(function(){pollPending();});
+    apiFetch(API+'/v1/approvals/'+id+'/deny',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+    .then(function(){pollPending();}).catch(function(err){console.error('Deny failed:',err);showToast('Deny failed: '+err.message);});
   };
   window.bulkAction=function(idsStr,action){
     var ids=typeof idsStr==='string'?JSON.parse(idsStr):idsStr;
-    fetch(API+'/v1/approvals/bulk',{method:'POST',headers:{'Content-Type':'application/json'},
+    apiFetch(API+'/v1/approvals/bulk',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({ids:ids,action:action})
-    }).then(function(r){return r.json();}).then(function(){pollPending();}).catch(function(err){console.error('Bulk error:',err);});
+    }).then(function(r){return r.json();}).then(function(){pollPending();}).catch(function(err){console.error('Bulk error:',err);showToast('Bulk '+action+' failed: '+err.message);});
   };
   window.createRule=function(payloadStr){
     var payload=JSON.parse(payloadStr);
-    fetch(API+'/v1/rules/quick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
-    .then(function(r){return r.json();}).then(function(){pollRules();pollPending();});
+    apiFetch(API+'/v1/rules/quick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
+    .then(function(r){return r.json();}).then(function(){pollRules();pollPending();})
+    .catch(function(err){console.error('Create rule failed:',err);showToast('Create rule failed: '+err.message);});
   };
   window.removeRule=function(id){
-    fetch(API+'/v1/rules/quick?id='+id,{method:'DELETE'}).then(function(){pollRules();});
+    apiFetch(API+'/v1/rules/quick?id='+id,{method:'DELETE'}).then(function(){pollRules();})
+    .catch(function(err){console.error('Remove rule failed:',err);showToast('Remove rule failed: '+err.message);});
   };
 
   // ========================
@@ -825,9 +902,13 @@
     }
     return '<span class="tm">'+time+'</span><span class="tb '+bc+'">'+evt.type.replace(/_/g,' ')+'</span><span class="dt">'+esc(det)+'</span>';
   }
+  var logSeen = {};
   function addLog(evt){
+    var key = evt.entry_hash || (evt.type+'_'+evt.time+'_'+(evt.seq||''));
+    if(logSeen[key]) return;
+    logSeen[key] = true;
     state.dashLog.unshift(evt);
-    if(state.dashLog.length>80) state.dashLog.length=80;
+    if(state.dashLog.length>80){ state.dashLog.length=80; }
     var e=document.createElement('div'); e.className='le';
     e.innerHTML=renderLogEntry(evt);
     dashLogEl.insertBefore(e,dashLogEl.firstChild);
@@ -855,15 +936,16 @@
     var ruleCount = state.activeRules.length;
     var quarCount = state.quarantineData.length;
     var cards = [
-      {label:'System Health', value:healthOk, sub:'Sandbox: '+sandbox+' &middot; v'+version, icon:'health', iconText:h.ok?'\u2713':'!'},
-      {label:'Pending Approvals', value:state.pendingCount, sub:state.pendingCount===0?'All clear':'Needs review', icon:'pending', iconText:'\u23F3'},
-      {label:'Active Sessions', value:sessCount, sub:cleanCount+' clean, '+elevCount+' elevated, '+critCount+' critical', icon:'sessions', iconText:'S'},
-      {label:'Active Tokens', value:tokenCount, sub:tokenCount===0?'None issued':'Across sessions', icon:'tokens', iconText:'T'},
-      {label:'Quick Rules', value:ruleCount, sub:ruleCount===0?'None active':'Auto-approving', icon:'rules', iconText:'R'},
-      {label:'Quarantine', value:quarCount, sub:quarCount===0?'Clean':'Items quarantined', icon:'quarantine', iconText:'Q'}
+      {label:'System Health', value:healthOk, sub:'Sandbox: '+sandbox+' &middot; v'+version, icon:'health', iconText:h.ok?'\u2713':'!', tab:''},
+      {label:'Pending Approvals', value:state.pendingCount, sub:state.pendingCount===0?'All clear':'Needs review', icon:'pending', iconText:'\u23F3', tab:'approvals'},
+      {label:'Active Sessions', value:sessCount, sub:cleanCount+' clean, '+elevCount+' elevated, '+critCount+' critical', icon:'sessions', iconText:'S', tab:'sessions'},
+      {label:'Active Tokens', value:tokenCount, sub:tokenCount===0?'None issued':'Across sessions', icon:'tokens', iconText:'T', tab:'policy'},
+      {label:'Quick Rules', value:ruleCount, sub:ruleCount===0?'None active':'Auto-approving', icon:'rules', iconText:'R', tab:'approvals'},
+      {label:'Quarantine', value:quarCount, sub:quarCount===0?'Clean':'Items quarantined', icon:'quarantine', iconText:'Q', tab:'policy'}
     ];
     document.getElementById('dashMetrics').innerHTML = cards.map(function(c){
-      return '<div class="metric-card"><div class="mc-label">'+c.label+'</div>'
+      var tabAttr = c.tab ? ' data-tab="'+c.tab+'" onclick="switchTab(\''+c.tab+'\')"' : '';
+      return '<div class="metric-card"'+tabAttr+'><div class="mc-label">'+c.label+'</div>'
         +'<div class="mc-value">'+c.value+'</div>'
         +'<div class="mc-sub">'+c.sub+'</div>'
         +'<div class="mc-icon '+c.icon+'">'+c.iconText+'</div></div>';
@@ -885,22 +967,32 @@
     var body = document.getElementById('historyBody');
     var rows = [];
     entries.forEach(function(raw){
-      var e = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      if(e.type!=='decision_made' && e.type!=='approval_decided') return;
-      var d = e.data || {};
-      var tool = d.tool || (d.action && d.action.tool) || '-';
-      var tgt = d.action ? target(d.action) : (d.path||d.url||'');
-      var decision = d.decision || d.status || '-';
-      var dClass = (decision==='ALLOW'||decision==='approved')?'decision-allow':(decision==='DENY'||decision==='denied')?'decision-deny':'decision-ask';
-      var risk = d.risk || '-';
-      var ruleHits = (d.rule_hits || []).join(', ') || '-';
-      rows.push('<tr><td class="mono">'+fmtDateTime(e.time)+'</td>'
-        +'<td>'+esc(e.type.replace(/_/g,' '))+'</td>'
-        +'<td>'+esc(tool)+'</td>'
-        +'<td class="mono" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+esc(tgt)+'">'+esc(tgt)+'</td>'
-        +'<td class="'+dClass+'">'+esc(decision)+'</td>'
-        +'<td>'+esc(risk)+'</td>'
-        +'<td class="mono" style="font-size:10px">'+esc(ruleHits)+'</td></tr>');
+      try {
+        var e = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if(e.type!=='decision_made' && e.type!=='approval_decided') return;
+        var d = e.data || {};
+        var tool = d.tool || (d.action && d.action.tool) || '';
+        if(!tool && d.argv) tool = 'shell.exec';
+        if(!tool && d.path) tool = d.data_b64 ? 'fs.write' : 'fs.read';
+        if(!tool && d.url) tool = 'net.fetch';
+        var tgt = d.target || '';
+        if(!tgt && d.action) tgt = target(d.action);
+        if(!tgt) tgt = d.path || d.url || (d.argv ? d.argv.join(' ') : '');
+        var decision = d.decision || d.status || '-';
+        var dClass = (decision==='ALLOW'||decision==='approved')?'decision-allow':(decision==='DENY'||decision==='denied')?'decision-deny':'decision-ask';
+        var risk = d.risk || '-';
+        var ruleHits = (d.rule_hits || []).join(', ') || '-';
+        // User-provided strings (tool, target, decision) are escaped via esc(). Hardcoded CSS classes from toolIcon() are trusted.
+        var ti = toolIcon(tool);
+        var toolCell = tool ? '<span class="action-icon '+ti[1]+'" style="display:inline-flex;width:20px;height:20px;font-size:10px;vertical-align:middle;margin-right:4px">'+esc(ti[0])+'</span>'+esc(tool) : '-';
+        rows.push('<tr><td class="mono">'+fmtDateTime(e.time)+'</td>'
+          +'<td>'+esc(e.type.replace(/_/g,' '))+'</td>'
+          +'<td>'+toolCell+'</td>'
+          +'<td class="mono" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+esc(tgt||'-')+'">'+esc(tgt||'-')+'</td>'
+          +'<td class="'+dClass+'">'+esc(decision)+'</td>'
+          +'<td>'+esc(risk)+'</td>'
+          +'<td class="mono" style="font-size:10px">'+esc(ruleHits)+'</td></tr>');
+      } catch(ex){ console.error('History entry parse error:',ex); }
     });
     body.innerHTML = rows.length ? rows.join('') : '<tr><td colspan="7" style="text-align:center;color:var(--t3);padding:24px">No decisions recorded yet</td></tr>';
   }
@@ -945,6 +1037,26 @@
         if(c.Domains && c.Domains.length) parts.push('domains: '+c.Domains.map(function(x){return '<code>'+esc(x)+'</code>';}).join(', '));
         if(parts.length) html += '<div class="perm-constraints" style="padding-left:10px;padding-bottom:4px">'+parts.join(' &middot; ')+'</div>';
       });
+    } else if(rs && rs.policy && rs.policy.allow) {
+      var pol = rs.policy;
+      var toolDefs = [
+        {name:'shell.exec', allow:pol.allow.shell_exec, label:'argv0'},
+        {name:'fs.read', allow:pol.allow.fs_read, label:'paths'},
+        {name:'fs.write', allow:pol.allow.fs_write, label:'paths'},
+        {name:'fs.delete', allow:pol.allow.fs_delete, label:'paths'},
+        {name:'net.fetch', allow:pol.allow.net_fetch, label:'domains'}
+      ];
+      toolDefs.forEach(function(td){
+        var allowList = td.allow[td.label] || td.allow.argv0 || [];
+        var lvlStr = allowList && allowList.length ? 'ALLOW (constrained)' : 'ASK';
+        var lvlClass = allowList && allowList.length ? 'allow' : 'ask';
+        html += '<div class="perm-row"><span class="perm-tool">'+esc(td.name)+'</span>'
+          +'<span class="perm-level '+lvlClass+'">'+esc(lvlStr)+'</span></div>';
+        if(allowList && allowList.length){
+          html += '<div class="perm-constraints" style="padding-left:10px;padding-bottom:4px">'+td.label+': '
+            +allowList.map(function(x){return '<code>'+esc(x)+'</code>';}).join(', ')+'</div>';
+        }
+      });
     } else {
       html += '<div style="font-size:12px;color:var(--t3)">Using rulepack policy (no profile)</div>';
     }
@@ -961,6 +1073,19 @@
       });
       if(g.BlockedBranches && g.BlockedBranches.length){
         html += '<div style="margin-top:8px;font-size:12px;color:var(--t3)">Blocked: '+g.BlockedBranches.map(function(b){
+          return '<code style="font-family:\'JetBrains Mono\',monospace;font-size:10px;background:var(--bg0);padding:1px 5px;border-radius:3px;color:var(--red)">'+esc(b)+'</code>';
+        }).join(', ')+'</div>';
+      }
+    } else if(rs && rs.policy && rs.policy.git) {
+      var g = rs.policy.git;
+      var gitOps = [{name:'git.commit',level:g.commit_level},{name:'git.push',level:g.push_level},{name:'git.pr',level:g.pr_level}];
+      gitOps.forEach(function(op){
+        var lvlClass = op.level==='allow'?'allow':op.level==='deny'?'deny':'ask';
+        html += '<div class="perm-row"><span class="perm-tool">'+esc(op.name)+'</span>'
+          +'<span class="perm-level '+lvlClass+'">'+esc((op.level||'ask').toUpperCase())+'</span></div>';
+      });
+      if(g.blocked_branches && g.blocked_branches.length){
+        html += '<div style="margin-top:8px;font-size:12px;color:var(--t3)">Blocked: '+g.blocked_branches.map(function(b){
           return '<code style="font-family:\'JetBrains Mono\',monospace;font-size:10px;background:var(--bg0);padding:1px 5px;border-radius:3px;color:var(--red)">'+esc(b)+'</code>';
         }).join(', ')+'</div>';
       }
@@ -982,6 +1107,15 @@
       } else {
         html += '<div style="font-size:12px;color:var(--t3);margin-top:4px">No budget configured</div>';
       }
+    } else if(rs && rs.policy && rs.policy.trifecta) {
+      var tri = rs.policy.trifecta;
+      html += '<div class="kv-row"><div class="kv-k">Trifecta</div><div class="kv-v">'+(tri.enabled?'<span style="color:var(--green)">Enabled</span> (escalates to '+esc(tri.decision||'ASK')+')':'<span style="color:var(--t3)">Disabled</span>')+'</div></div>';
+      if(rs.policy.blocked){
+        var bl = rs.policy.blocked;
+        if(bl.sensitive_paths && bl.sensitive_paths.length) html += '<div class="kv-row"><div class="kv-k">Sensitive Paths</div><div class="kv-v">'+bl.sensitive_paths.length+' patterns blocked</div></div>';
+        if(bl.shell_argv0 && bl.shell_argv0.length) html += '<div class="kv-row"><div class="kv-k">Blocked Commands</div><div class="kv-v">'+bl.shell_argv0.map(function(x){return '<code>'+esc(x)+'</code>';}).join(', ')+'</div></div>';
+      }
+      html += '<div style="font-size:12px;color:var(--t3);margin-top:4px">No budget configured</div>';
     } else {
       html += '<div style="font-size:12px;color:var(--t3)">Using rulepack defaults</div>';
     }
@@ -991,7 +1125,7 @@
     // Advisories table
     var advBody = document.getElementById('advisoriesBody');
     if(!state.advisoriesData.length){
-      advBody.innerHTML='<tr><td colspan="5" style="text-align:center;color:var(--t3);padding:24px">No advisories loaded</td></tr>';
+      advBody.innerHTML='<tr><td colspan="5" style="text-align:center;color:var(--t3);padding:24px">No advisories loaded. Set <code style="font-family:JetBrains Mono,monospace;font-size:11px;background:var(--bg0);padding:1px 5px;border-radius:3px">GKU_ADVISORIES_PATH</code> to a JSONL advisory feed.</td></tr>';
     } else {
       advBody.innerHTML = state.advisoriesData.map(function(a){
         return '<tr><td class="mono">'+esc(a.id)+'</td>'
@@ -1005,7 +1139,7 @@
     // Quarantine table
     var qBody = document.getElementById('quarantineBody');
     if(!state.quarantineData.length){
-      qBody.innerHTML='<tr><td colspan="6" style="text-align:center;color:var(--t3);padding:24px">No quarantined items</td></tr>';
+      qBody.innerHTML='<tr><td colspan="6" style="text-align:center;color:var(--t3);padding:24px">No quarantined items. Files flagged by policy rules appear here for review.</td></tr>';
     } else {
       qBody.innerHTML = state.quarantineData.map(function(q){
         return '<tr><td class="mono">'+fmtDateTime(q.time)+'</td>'
@@ -1022,7 +1156,7 @@
   function renderTokensTable(){
     var tBody = document.getElementById('tokensBody');
     if(!state.tokensData.length){
-      tBody.innerHTML='<tr><td colspan="5" style="text-align:center;color:var(--t3);padding:24px">No active tokens</td></tr>';
+      tBody.innerHTML='<tr><td colspan="5" style="text-align:center;color:var(--t3);padding:24px">No active tokens. Tokens are issued when you approve actions and expire after use.</td></tr>';
       return;
     }
     var now = Date.now();
@@ -1052,36 +1186,57 @@
     var typeFilter = document.getElementById('auditTypeFilter').value;
     var searchVal = document.getElementById('auditSearch').value.toLowerCase();
     var filtered = state.auditEntries.filter(function(raw){
-      var e = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      if(typeFilter && e.type !== typeFilter) return false;
-      if(searchVal && JSON.stringify(e).toLowerCase().indexOf(searchVal) < 0) return false;
-      return true;
+      try {
+        var e = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if(typeFilter && e.type !== typeFilter) return false;
+        if(searchVal && JSON.stringify(e).toLowerCase().indexOf(searchVal) < 0) return false;
+        return true;
+      } catch(ex){ return false; }
     });
     if(!filtered.length){
       body.innerHTML='<tr><td colspan="6" style="text-align:center;color:var(--t3);padding:24px">No matching audit entries</td></tr>';
       return;
     }
     body.innerHTML = filtered.map(function(raw, idx){
-      var e = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      var d = e.data || {};
-      var det = '';
-      if(d.tool) det = d.tool;
-      else if(d.action && d.action.tool) det = d.action.tool;
-      if(d.decision) det += ' \u2192 '+d.decision;
-      if(d.risk) det += ' ['+d.risk+']';
-      if(d.reason) det += ' ('+d.reason+')';
-      var hash = (e.entry_hash||'').substring(0,12);
-      var rawJSON = JSON.stringify(e, null, 2);
-      return '<tr><td class="mono">'+esc(''+(e.seq||''))+'</td>'
-        +'<td class="mono">'+fmtDateTime(e.time)+'</td>'
-        +'<td>'+esc(e.type||'').replace(/_/g,' ')+'</td>'
-        +'<td style="max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+esc(det)+'">'+esc(det)+'</td>'
-        +'<td class="mono" style="font-size:10px" title="'+esc(e.entry_hash||'')+'">'+esc(hash)+'</td>'
-        +'<td><span class="audit-expand" onclick="toggleAuditDetail('+idx+')">details</span></td></tr>'
-        +'<tr><td colspan="6" style="padding:0"><div class="audit-detail" id="audit-det-'+idx+'">'+esc(rawJSON)+'</div></td></tr>';
+      try {
+        var e = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        var d = e.data || {};
+        var det = '';
+        if(d.tool) det = d.tool;
+        else if(d.action && d.action.tool) det = d.action.tool;
+        if(d.decision) det += ' \u2192 '+d.decision;
+        if(d.risk) det += ' ['+d.risk+']';
+        if(d.reason) det += ' ('+d.reason+')';
+        var hash = (e.entry_hash||'').substring(0,12);
+        var rawJSON = JSON.stringify(e, null, 2);
+        return '<tr><td class="mono">'+esc(''+(e.seq||''))+'</td>'
+          +'<td class="mono">'+fmtDateTime(e.time)+'</td>'
+          +'<td>'+esc(e.type||'').replace(/_/g,' ')+'</td>'
+          +'<td style="max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+esc(det)+'">'+esc(det)+'</td>'
+          +'<td class="mono" style="font-size:10px;cursor:pointer" title="Click to copy: '+esc(e.entry_hash||'')+'" onclick="copyHash(this,\''+esc(e.entry_hash||'')+'\')">'+esc(hash)+'</td>'
+          +'<td><span class="audit-expand" onclick="toggleAuditDetail('+idx+')">details</span></td></tr>'
+          +'<tr><td colspan="6" style="padding:0"><div class="audit-detail" id="audit-det-'+idx+'">'+esc(rawJSON)+'</div></td></tr>';
+      } catch(ex){ console.error('Audit entry render error:',ex); return ''; }
     }).join('');
   }
 
+  window.copyHash = function(el, hash){
+    function showCopied(){ var orig=el.textContent; el.textContent='copied!'; setTimeout(function(){el.textContent=orig;},1200); }
+    function fallbackCopy(){
+      try {
+        var ta=document.createElement('textarea'); ta.value=hash; ta.style.position='fixed'; ta.style.opacity='0';
+        document.body.appendChild(ta); ta.select();
+        var ok=document.execCommand('copy');
+        document.body.removeChild(ta);
+        if(ok) showCopied(); else console.warn('Copy fallback: execCommand returned false');
+      } catch(e){ console.error('Copy failed:',e); }
+    }
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(hash).then(showCopied).catch(fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
+  };
   window.toggleAuditDetail = function(idx){
     var el = document.getElementById('audit-det-'+idx);
     if(el) el.classList.toggle('open');
@@ -1098,28 +1253,39 @@
     }
     var icon = v.valid ? '<div class="ab-icon valid">\u2713</div>' : '<div class="ab-icon invalid">!</div>';
     var title = v.valid ? 'Audit Chain Verified' : 'Audit Chain Invalid';
-    var detail = v.valid
-      ? (v.entries||0)+' entries &middot; Chain: '+(v.chain_id||'-').substring(0,12)+'... &middot; Last: '+(v.last_hash||'-').substring(0,12)+'...'
-      : 'Error: '+(v.error||'unknown error');
+    var detail;
+    if(v.valid){
+      detail = (v.entries||0)+' entries &middot; Chain: '+(v.chain_id||'-').substring(0,12)+'... &middot; Last: '+(v.last_hash||'-').substring(0,12)+'...';
+    } else {
+      var raw = v.error||'unknown error';
+      if(raw.indexOf('seq_mismatch')>=0){ detail='Audit chain integrity check failed. A sequence number is out of order, which may indicate log tampering or corruption. Contact your security team.'; }
+      else if(raw.indexOf('hash_mismatch')>=0){ detail='Audit chain integrity check failed. An entry hash does not match the expected value, which may indicate tampering. Contact your security team.'; }
+      else if(raw.indexOf('empty')>=0){ detail='Audit log is empty. No entries have been recorded yet.'; }
+      else { detail='Verification failed: '+raw; }
+    }
     banner.innerHTML = icon+'<div class="ab-info"><div class="ab-title">'+title+'</div><div class="ab-detail">'+detail+'</div></div>'
       +'<button class="btn btn-s" onclick="verifyAudit()">Verify Now</button><button class="btn btn-blue" onclick="exportAudit()">Export JSON</button>';
   }
 
   window.verifyAudit = function(){
-    fetch(API+'/v1/audit/verify').then(function(r){return r.json();}).then(function(d){
+    apiFetch(API+'/v1/audit/verify').then(function(r){return r.json();}).then(function(d){
       state.auditVerify = d; renderAuditBanner();
-    }).catch(function(){});
+    }).catch(function(err){
+      console.error('Audit verify failed:',err);
+      state.auditVerify = {valid:false, error:'Verification request failed: '+err.message};
+      renderAuditBanner();
+    });
   };
 
   window.exportAudit = function(){
-    fetch(API+'/v1/audit/export?limit=1000').then(function(r){return r.json();}).then(function(d){
+    apiFetch(API+'/v1/audit/export?limit=1000').then(function(r){return r.json();}).then(function(d){
       var blob = new Blob([JSON.stringify(d, null, 2)], {type:'application/json'});
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
       a.href = url; a.download = 'gatekeeper-audit-export.json';
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
       URL.revokeObjectURL(url);
-    }).catch(function(e){console.error('Export failed:',e);});
+    }).catch(function(e){console.error('Export failed:',e);showToast('Audit export failed: '+e.message);});
   };
 
   // ========================
@@ -1166,10 +1332,14 @@
         }
       }
       var isExp = state.expandedSessions[s.session_id] ? true : false;
+      var actionCount = s.action_count || 0;
       return '<div class="sess'+(isExp?' expanded':'')+'" onclick="toggleSess(this,\''+esc(s.session_id)+'\')">'
         +'<div class="sess-head"><span class="ri '+dc+'"></span><span class="sess-id">'+esc(s.session_id)+'</span>'+tb
         +'<span class="sess-risk">'+esc(rl)+'</span></div>'
-        +'<div class="sess-det"><div class="cpills">'+ch+'</div>'+det+'</div></div>';
+        +'<div class="cpills" style="margin-top:8px">'+ch
+        +(actionCount>0?'<span class="cpill" style="background:var(--bg0)">'+actionCount+' actions</span>':'')
+        +'</div>'
+        +'<div class="sess-det">'+det+'</div></div>';
     }).join('');
   }
 
@@ -1177,9 +1347,12 @@
     el.classList.toggle('expanded');
     state.expandedSessions[sid] = el.classList.contains('expanded');
     if(!state.expCache[sid]){
-      fetch(API+'/v1/sessions/'+sid+'/exposure').then(function(r){return r.json();}).then(function(d){
+      apiFetch(API+'/v1/sessions/'+sid+'/exposure').then(function(r){return r.json();}).then(function(d){
         if(d.exposure){ state.expCache[sid] = d.exposure; renderSessions(); }
-      }).catch(function(){});
+      }).catch(function(err){
+        console.error('Session exposure fetch failed for '+sid+':',err);
+        state.expCache[sid] = {error:err.message};
+      });
     }
   };
 
@@ -1187,85 +1360,85 @@
   // Polling functions
   // ========================
   function pollPending(){
-    fetch(API+'/v1/approvals/pending')
+    apiFetch(API+'/v1/approvals/pending')
       .then(function(r){stat(true);return r.json();})
       .then(function(d){renderApprovals(d.approvals);})
-      .catch(function(){stat(false);});
+      .catch(function(err){stat(false);console.warn('pollPending:',err);});
   }
   function pollPendingCount(){
-    fetch(API+'/v1/approvals/pending')
+    apiFetch(API+'/v1/approvals/pending')
       .then(function(r){stat(true);return r.json();})
       .then(function(d){
         state.pendingCount = (d.approvals||[]).length;
         updatePendingBadge();
         if(state.activeTab==='approvals' && state.activeSubTab==='pending') renderApprovals(d.approvals);
       })
-      .catch(function(){stat(false);});
+      .catch(function(err){stat(false);console.warn('pollPendingCount:',err);});
   }
   function pollSessions(){
-    fetch(API+'/v1/sessions/exposure').then(function(r){return r.json();}).then(function(d){
+    apiFetch(API+'/v1/sessions/exposure').then(function(r){return r.json();}).then(function(d){
       state.sessionsData = d.sessions || [];
       if(state.activeTab==='sessions') renderSessions();
       if(state.activeTab==='dashboard') renderDashboard();
-    }).catch(function(){});
+    }).catch(function(err){console.warn('pollSessions:',err);});
   }
   function pollRules(){
-    fetch(API+'/v1/rules/quick').then(function(r){return r.json();}).then(function(d){
+    apiFetch(API+'/v1/rules/quick').then(function(r){return r.json();}).then(function(d){
       state.activeRules = d.rules || [];
       renderRules(state.activeRules);
-    }).catch(function(){});
+    }).catch(function(err){console.warn('pollRules:',err);});
   }
   function pollProfile(){
-    fetch(API+'/v1/profile').then(function(r){return r.json();}).then(function(d){
+    apiFetch(API+'/v1/profile').then(function(r){return r.json();}).then(function(d){
       state.profileData = d;
       if(d.active){ document.getElementById('profileBanner').style.display='flex'; document.getElementById('pN').textContent=d.name; document.getElementById('pD').textContent=d.description; }
       if(state.activeTab==='policy') renderPolicy();
-    }).catch(function(){});
+    }).catch(function(err){console.warn('pollProfile:',err);});
   }
   function pollRulesets(){
-    fetch(API+'/v1/rulesets').then(function(r){return r.json();}).then(function(d){
+    apiFetch(API+'/v1/rulesets').then(function(r){return r.json();}).then(function(d){
       state.rulesetData = d;
       if(state.activeTab==='policy') renderPolicy();
-    }).catch(function(){});
+    }).catch(function(err){console.warn('pollRulesets:',err);});
   }
   function pollHealth(){
-    fetch(API+'/healthz').then(function(r){return r.json();}).then(function(d){
+    apiFetch(API+'/healthz').then(function(r){return r.json();}).then(function(d){
       state.health = d;
       if(state.activeTab==='dashboard') renderDashboard();
-    }).catch(function(){});
+    }).catch(function(err){console.warn('pollHealth:',err);});
   }
   function pollAdvisories(){
-    fetch(API+'/v1/advisories').then(function(r){return r.json();}).then(function(d){
+    apiFetch(API+'/v1/advisories').then(function(r){return r.json();}).then(function(d){
       state.advisoriesData = d.advisories || [];
       if(state.activeTab==='policy') renderPolicy();
       if(state.activeTab==='dashboard') renderDashboard();
-    }).catch(function(){});
+    }).catch(function(err){console.warn('pollAdvisories:',err);});
   }
   function pollQuarantine(){
-    fetch(API+'/v1/quarantine').then(function(r){return r.json();}).then(function(d){
+    apiFetch(API+'/v1/quarantine').then(function(r){return r.json();}).then(function(d){
       state.quarantineData = d.entries || [];
       if(state.activeTab==='policy') renderPolicy();
       if(state.activeTab==='dashboard') renderDashboard();
-    }).catch(function(){});
+    }).catch(function(err){console.warn('pollQuarantine:',err);});
   }
   function pollTokens(){
-    fetch(API+'/v1/tokens/active').then(function(r){return r.json();}).then(function(d){
+    apiFetch(API+'/v1/tokens/active').then(function(r){return r.json();}).then(function(d){
       state.tokensData = d.tokens || [];
       state.tokensFetchedAt = Date.now();
       if(state.activeTab==='policy') renderTokensTable();
       if(state.activeTab==='dashboard') renderDashboard();
-    }).catch(function(){});
+    }).catch(function(err){console.warn('pollTokens:',err);});
   }
   function pollAuditTail(){
-    fetch(API+'/v1/audit/tail?n=200').then(function(r){return r.json();}).then(function(d){
+    apiFetch(API+'/v1/audit/tail?n=200').then(function(r){return r.json();}).then(function(d){
       state.auditEntries = d.entries || [];
       if(state.activeTab==='audit') renderAuditTable();
-    }).catch(function(){});
+    }).catch(function(err){console.warn('pollAuditTail:',err);});
   }
   function pollAuditHistory(){
-    fetch(API+'/v1/audit/tail?n=200').then(function(r){return r.json();}).then(function(d){
+    apiFetch(API+'/v1/audit/tail?n=200').then(function(r){return r.json();}).then(function(d){
       renderHistory(d.entries || []);
-    }).catch(function(){});
+    }).catch(function(err){console.warn('pollAuditHistory:',err);});
   }
   function pollDashboard(){
     pollSessions(); pollTokens(); pollQuarantine(); pollAdvisories();
@@ -1290,7 +1463,7 @@
           state.auditEntries.push(JSON.stringify(evt));
           renderAuditTable();
         }
-      } catch(ex){}
+      } catch(ex){ console.error('SSE message parse error:',ex); }
     };
     es.onerror = function(){ stat(false); es.close(); setTimeout(connectSSE, 3000); };
   }
@@ -1329,6 +1502,20 @@
   // ========================
   // Startup
   // ========================
+  // Backfill recent activity from audit log so the dashboard isn't empty on page load
+  function backfillActivity(){
+    apiFetch(API+'/v1/audit/tail?n=50').then(function(r){return r.json();}).then(function(d){
+      var entries = d.entries || [];
+      entries.forEach(function(raw){
+        try {
+          var e = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          addLog(e);
+        } catch(ex){ console.error('Backfill parse error:',ex); }
+      });
+    }).catch(function(err){ console.error('Backfill activity failed:',err); });
+  }
+
+  restoreFromHash();
   pollHealth();
   pollProfile();
   pollPendingCount();
@@ -1338,6 +1525,7 @@
   pollQuarantine();
   pollTokens();
   renderDashboard();
+  backfillActivity();
   connectSSE();
   setInterval(masterPoll, 5000);
 })();

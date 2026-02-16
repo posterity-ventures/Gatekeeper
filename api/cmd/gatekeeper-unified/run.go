@@ -13,19 +13,46 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 )
 
-// RunConfig holds the parsed flags for `gatekeeper run --agent openclaw`.
+// RunConfig holds the parsed flags for `gatekeeper run`.
 type RunConfig struct {
 	Agent     string
 	Profile   string
 	Workspace string
 	PluginDir string
 	Port      int
+}
+
+// supportedAgents lists all recognized agent names.
+var supportedAgents = map[string]bool{
+	"openclaw":    true,
+	"claude-code": true,
+	"cline":       true,
+	"aider":       true,
+	"continue":    true,
+}
+
+// agentCategory returns the connection category for a given agent.
+// "managed" agents are launched as child processes, "mcp" agents connect via
+// MCP transport, and "rest" agents use the REST API directly.
+// Unknown or empty agent names default to "mcp".
+func agentCategory(agent string) string {
+	switch agent {
+	case "openclaw":
+		return "managed"
+	case "claude-code", "cline", "continue":
+		return "mcp"
+	case "aider":
+		return "rest"
+	default:
+		return "mcp"
+	}
 }
 
 func parseRunArgs(args []string) (RunConfig, error) {
@@ -77,11 +104,13 @@ func parseRunArgs(args []string) (RunConfig, error) {
 			}
 		}
 	}
-	if rc.Agent == "" {
-		return rc, fmt.Errorf("--agent is required (e.g. --agent openclaw)")
-	}
-	if rc.Agent != "openclaw" {
-		return rc, fmt.Errorf("unsupported agent %q (supported: openclaw)", rc.Agent)
+	if rc.Agent != "" && !supportedAgents[rc.Agent] {
+		names := make([]string, 0, len(supportedAgents))
+		for k := range supportedAgents {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		return rc, fmt.Errorf("unsupported agent %q (supported: %s)", rc.Agent, strings.Join(names, ", "))
 	}
 	return rc, nil
 }
@@ -224,8 +253,9 @@ func prepareOpenClawEnv(gkPort int, workspace, pluginDir string) (string, func()
 	return tmpDir, cleanup, nil
 }
 
-// startEmbeddedServer starts a Gatekeeper HTTP server on an auto-assigned port.
-// Returns the actual port, a shutdown function, and any error.
+// startEmbeddedServer starts a Gatekeeper HTTP server on 127.0.0.1:0 (OS-assigned port).
+// cfg.Addr is passed through for server configuration but the listen port is always
+// auto-assigned. Returns the actual port, a shutdown function, and any error.
 func startEmbeddedServer(cfg Config) (int, func(), error) {
 	server, handler, err := buildServer(cfg)
 	if err != nil {
@@ -249,7 +279,9 @@ func startEmbeddedServer(cfg Config) (int, func(), error) {
 	shutdown := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_ = httpServer.Shutdown(ctx)
+		if err := httpServer.Shutdown(ctx); err != nil {
+			log.Printf("server shutdown error: %v", err)
+		}
 	}
 
 	return port, shutdown, nil
@@ -344,6 +376,174 @@ func launchOpenClaw(ctx context.Context, rc RunConfig, tmpDir string, gkPort int
 	}
 }
 
+// waitForSignal blocks until SIGINT or SIGTERM is received.
+func waitForSignal() {
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+	<-sigCh
+	log.Printf("Received signal, shutting down...")
+}
+
+// printMCPInstructions prints agent-specific MCP configuration instructions.
+func printMCPInstructions(agent string, port int) {
+	switch agent {
+	case "claude-code":
+		fmt.Fprintf(os.Stderr, `
+╔══════════════════════════════════════════════════════════════╗
+║  Connect Claude Code to Gatekeeper                         ║
+╚══════════════════════════════════════════════════════════════╝
+
+Run this command in another terminal:
+
+  claude mcp add --transport http gatekeeper http://127.0.0.1:%d/mcp
+
+Then start Claude Code normally. All tool calls will be routed
+through Gatekeeper's policy engine.
+
+Approval UI: http://127.0.0.1:%d/ui/
+Press Ctrl+C to stop.
+`, port, port)
+
+	case "cline":
+		fmt.Fprintf(os.Stderr, `
+╔══════════════════════════════════════════════════════════════╗
+║  Connect Cline to Gatekeeper                               ║
+╚══════════════════════════════════════════════════════════════╝
+
+Add this to your cline_mcp_settings.json:
+
+  {
+    "mcpServers": {
+      "gatekeeper": {
+        "url": "http://127.0.0.1:%d/mcp"
+      }
+    }
+  }
+
+Config locations:
+  macOS:   ~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json
+  Linux:   ~/.config/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json
+  Windows: %%APPDATA%%\Code\User\globalStorage\saoudrizwan.claude-dev\settings\cline_mcp_settings.json
+
+Then reload the Cline extension in VS Code.
+
+Approval UI: http://127.0.0.1:%d/ui/
+Press Ctrl+C to stop.
+`, port, port)
+
+	case "continue":
+		fmt.Fprintf(os.Stderr, `
+╔══════════════════════════════════════════════════════════════╗
+║  Connect Continue to Gatekeeper                            ║
+╚══════════════════════════════════════════════════════════════╝
+
+Add this to your ~/.continue/config.json under "mcpServers":
+
+  {
+    "mcpServers": [
+      {
+        "name": "gatekeeper",
+        "transport": {
+          "type": "http",
+          "url": "http://127.0.0.1:%d/mcp"
+        }
+      }
+    ]
+  }
+
+Then restart the Continue extension.
+
+Approval UI: http://127.0.0.1:%d/ui/
+Press Ctrl+C to stop.
+`, port, port)
+
+	default:
+		fmt.Fprintf(os.Stderr, `
+Gatekeeper MCP endpoint: http://127.0.0.1:%d/mcp
+Approval UI:             http://127.0.0.1:%d/ui/
+
+Point your MCP-compatible agent at the endpoint above.
+Press Ctrl+C to stop.
+`, port, port)
+	}
+}
+
+// printRESTInstructions prints REST API usage instructions for agents
+// that don't support MCP (currently: aider).
+func printRESTInstructions(agent string, port int) {
+	title := fmt.Sprintf("Connect %s to Gatekeeper via REST API", agent)
+	const boxWidth = 60
+	pad := boxWidth - len(title)
+	if pad < 0 {
+		pad = 0
+	}
+	fmt.Fprintf(os.Stderr, "\n╔══════════════════════════════════════════════════════════════╗\n║  %s%s║\n╚══════════════════════════════════════════════════════════════╝\n", title, strings.Repeat(" ", pad))
+	fmt.Fprintf(os.Stderr, `
+Submit actions to the REST API:
+
+  curl -X POST http://127.0.0.1:%d/v1/actions/submit \
+    -H 'Content-Type: application/json' \
+    -d '{"tool":"shell.exec","argv":["ls","-la"],"session_id":"my-session"}'
+
+Check pending approvals:
+
+  curl http://127.0.0.1:%d/v1/approvals/pending
+
+See docs/INTEGRATION_AIDER.md for a wrapper script example.
+
+Approval UI: http://127.0.0.1:%d/ui/
+Press Ctrl+C to stop.
+`, port, port, port)
+}
+
+// runManagedAgent runs the OpenClaw agent as a managed child process.
+func runManagedAgent(rc RunConfig, gkPort int) error {
+	if rc.PluginDir == "" {
+		rc.PluginDir = "openclaw-plugin"
+	}
+
+	if err := checkPrereqs(rc); err != nil {
+		return err
+	}
+
+	if err := ensurePluginBuilt(rc.PluginDir); err != nil {
+		return err
+	}
+
+	tmpDir, cleanup, err := prepareOpenClawEnv(gkPort, rc.Workspace, rc.PluginDir)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	log.Printf("Launching OpenClaw (workspace: %s)...", rc.Workspace)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+	go func() {
+		select {
+		case <-sigCh:
+			log.Printf("Received signal, shutting down...")
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
+	exitCode, err := launchOpenClaw(ctx, rc, tmpDir, gkPort)
+	if err != nil {
+		return fmt.Errorf("openclaw exited with error: %w", err)
+	}
+	if exitCode != 0 {
+		return fmt.Errorf("openclaw exited with code %d", exitCode)
+	}
+	return nil
+}
+
 func runAgent(args []string) error {
 	rc, err := parseRunArgs(args)
 	if err != nil {
@@ -359,19 +559,6 @@ func runAgent(args []string) error {
 		absWorkspace = real
 	}
 	rc.Workspace = absWorkspace
-
-	// Default plugin dir
-	if rc.PluginDir == "" {
-		rc.PluginDir = "openclaw-plugin"
-	}
-
-	if err := checkPrereqs(rc); err != nil {
-		return err
-	}
-
-	if err := ensurePluginBuilt(rc.PluginDir); err != nil {
-		return err
-	}
 
 	// Build embedded server config
 	secret := make([]byte, 32)
@@ -406,32 +593,28 @@ func runAgent(args []string) error {
 		return err
 	}
 
-	tmpDir, cleanup, err := prepareOpenClawEnv(gkPort, rc.Workspace, rc.PluginDir)
-	if err != nil {
-		return err
+	// Server-only mode when no --agent specified
+	if rc.Agent == "" {
+		log.Printf("Server-only mode. Connect any agent to http://127.0.0.1:%d/mcp or http://127.0.0.1:%d/v1/", gkPort, gkPort)
+		log.Printf("  Approval UI: http://127.0.0.1:%d/ui/", gkPort)
+		waitForSignal()
+		return nil
 	}
-	defer cleanup()
 
-	log.Printf("Launching OpenClaw (workspace: %s)...", rc.Workspace)
-
-	// Set up signal handling
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-sigCh
-		log.Printf("Received signal, shutting down...")
-		cancel()
-	}()
-
-	exitCode, err := launchOpenClaw(ctx, rc, tmpDir, gkPort)
-	if err != nil {
-		return fmt.Errorf("openclaw exited with error: %w", err)
+	// Dispatch based on agent category
+	category := agentCategory(rc.Agent)
+	switch category {
+	case "managed":
+		return runManagedAgent(rc, gkPort)
+	case "mcp":
+		printMCPInstructions(rc.Agent, gkPort)
+		waitForSignal()
+		return nil
+	case "rest":
+		printRESTInstructions(rc.Agent, gkPort)
+		waitForSignal()
+		return nil
+	default:
+		return fmt.Errorf("internal error: unknown agent category %q for agent %q", category, rc.Agent)
 	}
-	if exitCode != 0 {
-		return fmt.Errorf("openclaw exited with code %d", exitCode)
-	}
-	return nil
 }

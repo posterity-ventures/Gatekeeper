@@ -203,6 +203,50 @@ This catches the classic agent exploitation chain: reconnaissance, injection, ex
 
 ## Integrating with your agent
 
+### Claude Code
+
+```bash
+# Start Gatekeeper
+gatekeeper run --agent claude-code --workspace /path/to/project
+
+# In another terminal, register the MCP server
+claude mcp add --transport http gatekeeper http://127.0.0.1:<PORT>/mcp
+```
+
+See `docs/INTEGRATION_CLAUDE_CODE.md` for full details.
+
+### Cline
+
+```bash
+gatekeeper run --agent cline --workspace /path/to/project
+```
+
+Then add the printed JSON snippet to your `cline_mcp_settings.json` and reload VS Code. See `docs/INTEGRATION_CLINE.md`.
+
+### Continue
+
+```bash
+gatekeeper run --agent continue --workspace /path/to/project
+```
+
+Add the printed config to `~/.continue/config.json` and restart. See `docs/INTEGRATION_CONTINUE.md`.
+
+### Aider
+
+```bash
+gatekeeper run --agent aider --workspace /path/to/project
+```
+
+Use the REST API or the wrapper script from `docs/INTEGRATION_AIDER.md`.
+
+### OpenClaw
+
+```bash
+gatekeeper run --agent openclaw --workspace /path/to/project
+```
+
+OpenClaw is launched as a managed child process with automatic sandboxing.
+
 ### Direct API
 
 Any agent that can make HTTP calls can use Gatekeeper. Submit actions to `POST /v1/actions/submit`:
@@ -220,7 +264,7 @@ If the response is `"decision": "ASK"`, the agent should wait for human approval
 
 ### MCP (Model Context Protocol)
 
-Gatekeeper speaks MCP at `/mcp`. Point your MCP client at `http://localhost:8080/mcp` and use:
+Gatekeeper speaks MCP at `/mcp`. Point your MCP client at `http://localhost:<PORT>/mcp` (the port is shown on startup, default 8080) and use:
 
 - `tools/list` — discover available tools
 - `tools/call` — execute a tool through Gatekeeper policy
