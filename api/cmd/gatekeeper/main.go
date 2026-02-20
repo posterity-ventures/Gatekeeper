@@ -44,6 +44,7 @@ const (
 	reasonInvalidApprovalMode    = "invalid_approval_mode"
 	reasonCapabilityEscalation   = "capability_escalation"
 	reasonTrifectaEscalation     = "trifecta_escalation"
+	reasonProxyModeScopedOnly    = "proxy_mode_scoped_only"
 )
 
 type Config struct {
@@ -492,6 +493,10 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request, approvalI
 	approval, ok := s.approvals.Get(approvalID)
 	if !ok || approval.Status != model.ApprovalPending {
 		http.Error(w, "approval not pending", http.StatusNotFound)
+		return
+	}
+	if approval.Origin == "mcp_proxy" && approvalMode == model.ApprovalModeOneShotRunNow {
+		writeJSONError(w, http.StatusBadRequest, reasonProxyModeScopedOnly)
 		return
 	}
 	var verifiedClaims *approvals.ArtifactClaims

@@ -78,24 +78,6 @@ func ShapeTools(tokens []TokenInfo) []ToolDef {
 		tools = append(tools, tool)
 	}
 
-	// Git tools are always visible (policy decides ALLOW/ASK/DENY)
-	tools = append(tools,
-		ToolDef{
-			Name:        "git.commit",
-			Description: "Create a git commit",
-			Risk:        "DISRUPTIVE",
-		},
-		ToolDef{
-			Name:        "git.push",
-			Description: "Push commits to remote",
-			Risk:        "DISRUPTIVE",
-		},
-		ToolDef{
-			Name:        "git.pr",
-			Description: "Create a pull request",
-			Risk:        "DISRUPTIVE",
-		},
-	)
 	return tools
 }
 

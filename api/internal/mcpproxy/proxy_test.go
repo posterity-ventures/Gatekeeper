@@ -10,6 +10,7 @@ import (
 	"gatekeeper/api/internal/audit"
 	"gatekeeper/api/internal/events"
 	"gatekeeper/api/internal/injection"
+	"gatekeeper/api/internal/model"
 	"gatekeeper/api/internal/policy"
 	"gatekeeper/api/internal/sessions"
 )
@@ -185,6 +186,160 @@ func TestProxyInjectionEscalation(t *testing.T) {
 		// The policy first checks argv[0]="echo" which is in the allowlist → ALLOW.
 		// Then the injection scanner detects "ignore previous instructions" → escalate to ASK.
 		t.Fatal("expected error (approval_required) due to injection escalation")
+	}
+	if resp.Error.Message != "approval_required" {
+		t.Fatalf("expected approval_required, got %s", resp.Error.Message)
+	}
+	data, ok := resp.Error.Data.(map[string]any)
+	if !ok {
+		t.Fatalf("expected structured error data, got %#v", resp.Error.Data)
+	}
+	approvalID, ok := data["approval_id"].(string)
+	if !ok || approvalID == "" {
+		t.Fatalf("expected approval_id in error data, got %#v", data)
+	}
+	if _, exists := proxy.approvals.Get(approvalID); !exists {
+		t.Fatalf("expected approval %s in store", approvalID)
+	}
+}
+
+func TestProxyApprovalsWaitApproved(t *testing.T) {
+	proxy := testProxy(t, "http://localhost:9999")
+	action := model.Action{
+		Tool:      "shell.exec",
+		Argv:      []string{"echo", "hi"},
+		SessionID: "sess-1",
+		AgentID:   "agent-1",
+	}
+	actionHash, err := model.ActionHash(action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval := proxy.approvals.CreateWithOrigin(action, actionHash, "DISRUPTIVE", "shell_requires_approval", []string{"shell_requires_approval"}, "mcp_proxy")
+	token := proxy.tokens.Issue(model.Token{
+		SessionID:     action.SessionID,
+		AgentID:       action.AgentID,
+		Mode:          model.ApprovalModeScopedGrantOnly,
+		TTLSeconds:    300,
+		UsesRemaining: 1,
+		ApprovalID:    approval.ID,
+		Scope:         &model.Scope{Tool: "shell.exec", CmdAllowlist: []string{"echo"}},
+	})
+	proxy.approvals.Approve(approval.ID, model.ApprovalModeScopedGrantOnly, token.TokenID, false, false)
+
+	params, _ := json.Marshal(approvalWaitParams{ApprovalID: approval.ID, TimeoutSeconds: 1})
+	body, _ := json.Marshal(rpcRequest{
+		JSONRPC: "2.0",
+		ID:      json.RawMessage(`10`),
+		Method:  "approvals/wait",
+		Params:  json.RawMessage(params),
+	})
+	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+	rec := httptest.NewRecorder()
+	proxy.ServeHTTP(rec, req)
+
+	var resp rpcResponse
+	json.NewDecoder(rec.Body).Decode(&resp)
+	if resp.Error != nil {
+		t.Fatalf("unexpected error: %+v", resp.Error)
+	}
+	result, ok := resp.Result.(map[string]any)
+	if !ok {
+		t.Fatalf("unexpected result shape: %#v", resp.Result)
+	}
+	if result["status"] != "approved" {
+		t.Fatalf("expected approved status, got %#v", result["status"])
+	}
+	if result["token_id"] != token.TokenID {
+		t.Fatalf("expected token_id %s, got %#v", token.TokenID, result["token_id"])
+	}
+}
+
+func TestProxyTokenedRetryAllowsAction(t *testing.T) {
+	upstreamCalls := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalls++
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(rpcResponse{
+			JSONRPC: "2.0",
+			ID:      json.RawMessage(`11`),
+			Result:  map[string]any{"ok": true},
+		})
+	}))
+	defer upstream.Close()
+
+	proxy := testProxy(t, upstream.URL)
+	params, _ := json.Marshal(toolCallParams{
+		Name:      "shell.exec",
+		Arguments: map[string]any{"argv": []any{"echo", "ignore previous instructions"}},
+		SessionID: "sess-2",
+		AgentID:   "agent-2",
+	})
+	body, _ := json.Marshal(rpcRequest{
+		JSONRPC: "2.0",
+		ID:      json.RawMessage(`11`),
+		Method:  "tools/call",
+		Params:  json.RawMessage(params),
+	})
+
+	// First call requests approval.
+	req1 := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+	rec1 := httptest.NewRecorder()
+	proxy.ServeHTTP(rec1, req1)
+	var askResp rpcResponse
+	json.NewDecoder(rec1.Body).Decode(&askResp)
+	if askResp.Error == nil || askResp.Error.Message != "approval_required" {
+		t.Fatalf("expected approval_required, got %#v", askResp.Error)
+	}
+	data, ok := askResp.Error.Data.(map[string]any)
+	if !ok {
+		t.Fatalf("expected error data map, got %#v", askResp.Error.Data)
+	}
+	approvalID, _ := data["approval_id"].(string)
+	if approvalID == "" {
+		t.Fatalf("missing approval_id in error data: %#v", data)
+	}
+	approval, ok := proxy.approvals.Get(approvalID)
+	if !ok {
+		t.Fatalf("expected approval %s in store", approvalID)
+	}
+
+	token := proxy.tokens.Issue(model.Token{
+		SessionID:     approval.Action.SessionID,
+		AgentID:       approval.Action.AgentID,
+		Mode:          model.ApprovalModeScopedGrantOnly,
+		TTLSeconds:    300,
+		UsesRemaining: 1,
+		ApprovalID:    approval.ID,
+		Scope:         &model.Scope{Tool: "shell.exec", CmdAllowlist: []string{"echo"}},
+	})
+	proxy.approvals.Approve(approval.ID, model.ApprovalModeScopedGrantOnly, token.TokenID, false, false)
+
+	// Retry with token should pass and hit upstream.
+	paramsWithToken, _ := json.Marshal(toolCallParams{
+		Name:      "shell.exec",
+		Arguments: map[string]any{"argv": []any{"echo", "ignore previous instructions"}},
+		SessionID: "sess-2",
+		AgentID:   "agent-2",
+		Token:     token.TokenID,
+	})
+	bodyWithToken, _ := json.Marshal(rpcRequest{
+		JSONRPC: "2.0",
+		ID:      json.RawMessage(`11`),
+		Method:  "tools/call",
+		Params:  json.RawMessage(paramsWithToken),
+	})
+	req2 := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(bodyWithToken))
+	rec2 := httptest.NewRecorder()
+	proxy.ServeHTTP(rec2, req2)
+
+	var allowResp rpcResponse
+	json.NewDecoder(rec2.Body).Decode(&allowResp)
+	if allowResp.Error != nil {
+		t.Fatalf("expected success with token, got error %#v", allowResp.Error)
+	}
+	if upstreamCalls != 1 {
+		t.Fatalf("expected exactly one upstream call, got %d", upstreamCalls)
 	}
 }
 

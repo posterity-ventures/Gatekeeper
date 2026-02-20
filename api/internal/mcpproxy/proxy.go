@@ -10,12 +10,14 @@ import (
 	"strings"
 	"time"
 
+	"gatekeeper/api/internal/approvals"
 	"gatekeeper/api/internal/audit"
 	"gatekeeper/api/internal/events"
 	"gatekeeper/api/internal/injection"
 	"gatekeeper/api/internal/model"
 	"gatekeeper/api/internal/policy"
 	"gatekeeper/api/internal/sessions"
+	"gatekeeper/api/internal/tokens"
 )
 
 // JSON-RPC types for MCP protocol
@@ -44,6 +46,12 @@ type toolCallParams struct {
 	Arguments map[string]any `json:"arguments"`
 	SessionID string         `json:"session_id"`
 	AgentID   string         `json:"agent_id"`
+	Token     string         `json:"token,omitempty"`
+}
+
+type approvalWaitParams struct {
+	ApprovalID     string `json:"approval_id"`
+	TimeoutSeconds int    `json:"timeout_seconds"`
 }
 
 const (
@@ -55,13 +63,15 @@ const (
 // Proxy sits between an MCP client and an upstream MCP server,
 // enforcing policy on tools/call requests.
 type Proxy struct {
-	upstream *url.URL
-	engine   *policy.Engine
-	audit    *audit.Logger
-	scanner  *injection.Scanner
-	sessions *sessions.Store
-	events   *events.Hub
-	client   *http.Client
+	upstream  *url.URL
+	engine    *policy.Engine
+	approvals *approvals.Store
+	tokens    *tokens.Store
+	audit     *audit.Logger
+	scanner   *injection.Scanner
+	sessions  *sessions.Store
+	events    *events.Hub
+	client    *http.Client
 }
 
 // New creates a new MCP proxy pointed at the given upstream URL.
@@ -71,16 +81,27 @@ func New(upstream string, engine *policy.Engine, auditLogger *audit.Logger, scan
 		return nil, fmt.Errorf("invalid upstream URL: %w", err)
 	}
 	return &Proxy{
-		upstream: u,
-		engine:   engine,
-		audit:    auditLogger,
-		scanner:  scanner,
-		sessions: sess,
-		events:   hub,
+		upstream:  u,
+		engine:    engine,
+		approvals: approvals.NewStore(),
+		tokens:    tokens.NewStore(),
+		audit:     auditLogger,
+		scanner:   scanner,
+		sessions:  sess,
+		events:    hub,
 		client: &http.Client{
 			Timeout: 30 * time.Second,
 		},
 	}, nil
+}
+
+func (p *Proxy) UseSharedStores(approvalStore *approvals.Store, tokenStore *tokens.Store) {
+	if approvalStore != nil {
+		p.approvals = approvalStore
+	}
+	if tokenStore != nil {
+		p.tokens = tokenStore
+	}
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -91,37 +112,44 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	body, err := io.ReadAll(io.LimitReader(r.Body, 256*1024))
 	if err != nil {
-		writeRPCError(w, json.RawMessage("null"), errCodeInvalidRequest, "read_error")
+		writeRPCError(w, json.RawMessage("null"), errCodeInvalidRequest, "read_error", nil)
 		return
 	}
 
 	var req rpcRequest
 	if err := json.Unmarshal(body, &req); err != nil {
-		writeRPCError(w, json.RawMessage("null"), errCodeInvalidRequest, "invalid_json")
+		writeRPCError(w, json.RawMessage("null"), errCodeInvalidRequest, "invalid_json", nil)
 		return
 	}
 	if req.JSONRPC != "2.0" || req.Method == "" {
-		writeRPCError(w, safeID(req.ID), errCodeInvalidRequest, "invalid_request")
+		writeRPCError(w, safeID(req.ID), errCodeInvalidRequest, "invalid_request", nil)
 		return
 	}
 
 	switch req.Method {
 	case "tools/call":
-		p.handleToolsCall(w, req, body)
+		p.handleToolsCall(w, req)
+	case "approvals/wait":
+		p.handleApprovalsWait(w, r, req)
 	default:
 		// Forward all other methods (tools/list, etc.) to upstream
 		p.forwardToUpstream(w, req, body)
 	}
 }
 
-func (p *Proxy) handleToolsCall(w http.ResponseWriter, req rpcRequest, originalBody []byte) {
+func (p *Proxy) handleToolsCall(w http.ResponseWriter, req rpcRequest) {
 	var params toolCallParams
 	if err := json.Unmarshal(req.Params, &params); err != nil {
-		writeRPCError(w, safeID(req.ID), errCodeInvalidRequest, "invalid_params")
+		writeRPCError(w, safeID(req.ID), errCodeInvalidRequest, "invalid_params", nil)
 		return
 	}
 
 	action := paramsToAction(params)
+	actionHash, err := model.ActionHash(action)
+	if err != nil {
+		writeRPCError(w, safeID(req.ID), errCodeInvalidRequest, "invalid_request", nil)
+		return
+	}
 
 	// Pre-execution injection scan
 	inputFields := map[string]string{}
@@ -152,21 +180,38 @@ func (p *Proxy) handleToolsCall(w http.ResponseWriter, req rpcRequest, originalB
 		result.RuleHits = append(result.RuleHits, "injection_detected_input")
 	}
 
+	decision := result.Decision
+	tokenUsed := false
+	tokenID := strings.TrimSpace(params.Token)
+	if shouldTokenOverride(decision, result.Risk) && tokenID != "" && p.tokens != nil {
+		valid, _, _ := p.tokens.ValidateAndConsume(tokenID, action)
+		if valid {
+			decision = "ALLOW"
+			tokenUsed = true
+		}
+	}
+
 	p.emitEvent("proxy_decision", map[string]any{
-		"tool":             action.Tool,
-		"decision":         result.Decision,
-		"risk":             result.Risk,
-		"rule_hits":        result.RuleHits,
-		"input_findings":   len(inputFindings),
-		"session_id":       action.SessionID,
+		"tool":           action.Tool,
+		"decision":       decision,
+		"risk":           result.Risk,
+		"rule_hits":      result.RuleHits,
+		"input_findings": len(inputFindings),
+		"session_id":     action.SessionID,
+		"token_used":     tokenUsed,
 	})
 
-	switch result.Decision {
+	switch decision {
 	case "ALLOW":
+		forwardBody, marshalErr := stripTokenFromToolCall(req)
+		if marshalErr != nil {
+			writeRPCError(w, safeID(req.ID), errCodeInvalidRequest, "invalid_request", nil)
+			return
+		}
 		// Forward to upstream
-		upstreamResp, err := p.forward(originalBody)
+		upstreamResp, err := p.forward(forwardBody)
 		if err != nil {
-			writeRPCError(w, safeID(req.ID), errCodeUpstreamError, "upstream_error")
+			writeRPCError(w, safeID(req.ID), errCodeUpstreamError, "upstream_error", nil)
 			return
 		}
 
@@ -190,19 +235,102 @@ func (p *Proxy) handleToolsCall(w http.ResponseWriter, req rpcRequest, originalB
 			Error:   upstreamResp.Error,
 		})
 	case "ASK":
-		writeRPCError(w, safeID(req.ID), errCodeActionDenied, "approval_required")
+		approval := p.approvals.CreateWithOrigin(action, actionHash, result.Risk, result.Reason, result.RuleHits, "mcp_proxy")
+		p.emitEvent("approval_requested", map[string]any{
+			"approval_id": approval.ID,
+			"action_hash": actionHash,
+		})
+		writeRPCError(w, safeID(req.ID), errCodeActionDenied, "approval_required", map[string]any{
+			"approval_id": approval.ID,
+			"risk":        result.Risk,
+			"reason":      result.Reason,
+			"rule_hits":   result.RuleHits,
+			"action_hash": actionHash,
+		})
 	default:
-		writeRPCError(w, safeID(req.ID), errCodeActionDenied, "action_denied")
+		writeRPCError(w, safeID(req.ID), errCodeActionDenied, "action_denied", map[string]any{
+			"risk":      result.Risk,
+			"reason":    result.Reason,
+			"rule_hits": result.RuleHits,
+		})
 	}
 }
 
 func (p *Proxy) forwardToUpstream(w http.ResponseWriter, req rpcRequest, body []byte) {
 	resp, err := p.forward(body)
 	if err != nil {
-		writeRPCError(w, safeID(req.ID), errCodeUpstreamError, "upstream_error")
+		writeRPCError(w, safeID(req.ID), errCodeUpstreamError, "upstream_error", nil)
 		return
 	}
 	writeRPCResponse(w, *resp)
+}
+
+func (p *Proxy) handleApprovalsWait(w http.ResponseWriter, r *http.Request, req rpcRequest) {
+	var params approvalWaitParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		writeRPCError(w, safeID(req.ID), errCodeInvalidRequest, "invalid_params", nil)
+		return
+	}
+	if strings.TrimSpace(params.ApprovalID) == "" {
+		writeRPCError(w, safeID(req.ID), errCodeInvalidRequest, "invalid_params", nil)
+		return
+	}
+	timeout := params.TimeoutSeconds
+	if timeout <= 0 {
+		timeout = 60
+	}
+	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
+	interval := 200 * time.Millisecond
+
+	for {
+		approval, ok := p.approvals.Get(params.ApprovalID)
+		if ok {
+			switch approval.Status {
+			case model.ApprovalApproved:
+				result := map[string]any{"status": "approved"}
+				if approval.TokenID != "" {
+					result["token_id"] = approval.TokenID
+				}
+				writeRPCResponse(w, rpcResponse{
+					JSONRPC: "2.0",
+					ID:      safeID(req.ID),
+					Result:  result,
+				})
+				return
+			case model.ApprovalDenied:
+				writeRPCResponse(w, rpcResponse{
+					JSONRPC: "2.0",
+					ID:      safeID(req.ID),
+					Result:  map[string]any{"status": "denied"},
+				})
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			writeRPCResponse(w, rpcResponse{
+				JSONRPC: "2.0",
+				ID:      safeID(req.ID),
+				Result:  map[string]any{"status": "timeout"},
+			})
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			writeRPCResponse(w, rpcResponse{
+				JSONRPC: "2.0",
+				ID:      safeID(req.ID),
+				Result:  map[string]any{"status": "timeout"},
+			})
+			return
+		case <-time.After(interval):
+		}
+		if interval < 2*time.Second {
+			interval *= 2
+			if interval > 2*time.Second {
+				interval = 2 * time.Second
+			}
+		}
+	}
 }
 
 func (p *Proxy) forward(body []byte) (*rpcResponse, error) {
@@ -294,6 +422,28 @@ func paramsToAction(p toolCallParams) model.Action {
 	return model.NormalizeAction(action)
 }
 
+func stripTokenFromToolCall(req rpcRequest) ([]byte, error) {
+	var raw map[string]any
+	if err := json.Unmarshal(req.Params, &raw); err != nil {
+		return nil, err
+	}
+	delete(raw, "token")
+	params, err := json.Marshal(raw)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(rpcRequest{
+		JSONRPC: req.JSONRPC,
+		ID:      safeID(req.ID),
+		Method:  req.Method,
+		Params:  params,
+	})
+}
+
+func shouldTokenOverride(decision string, risk string) bool {
+	return decision == "ASK" && risk != "BLOCKED"
+}
+
 func safeID(id json.RawMessage) json.RawMessage {
 	if len(id) == 0 {
 		return json.RawMessage("null")
@@ -301,11 +451,11 @@ func safeID(id json.RawMessage) json.RawMessage {
 	return id
 }
 
-func writeRPCError(w http.ResponseWriter, id json.RawMessage, code int, message string) {
+func writeRPCError(w http.ResponseWriter, id json.RawMessage, code int, message string, data any) {
 	writeRPCResponse(w, rpcResponse{
 		JSONRPC: "2.0",
 		ID:      id,
-		Error:   &rpcError{Code: code, Message: message},
+		Error:   &rpcError{Code: code, Message: message, Data: data},
 	})
 }
 

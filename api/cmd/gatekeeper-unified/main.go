@@ -38,20 +38,20 @@ import (
 )
 
 type Config struct {
-	Addr            string
-	RulepackDir     string
-	PubKeyPath      string
-	AuditPath       string
-	Workspace       string
-	ApprovalSecret  string
-	SandboxMode     string
-	UnsafeDevMode   bool
-	MaxRequestBytes int64
-	MaxFsWriteBytes int
-	RateLimitRPS    float64
-	RateLimitBurst  int
-	ProfileName     string
-	ProfileFile     string
+	Addr                   string
+	RulepackDir            string
+	PubKeyPath             string
+	AuditPath              string
+	Workspace              string
+	ApprovalSecret         string
+	SandboxMode            string
+	UnsafeDevMode          bool
+	MaxRequestBytes        int64
+	MaxFsWriteBytes        int
+	RateLimitRPS           float64
+	RateLimitBurst         int
+	ProfileName            string
+	ProfileFile            string
 	WebhookURL             string
 	WebhookSecret          string
 	AdvisoriesPath         string
@@ -279,6 +279,7 @@ func buildServer(cfg Config) (*UnifiedServer, http.Handler, error) {
 		if proxyErr != nil {
 			return nil, nil, fmt.Errorf("MCP proxy init failed: %w", proxyErr)
 		}
+		proxy.UseSharedStores(server.approvals, server.tokens)
 		mcpHandler = proxy
 		log.Printf("MCP Mode: proxy -> %s", cfg.MCPUpstream)
 	} else {
@@ -401,22 +402,22 @@ func loadConfig() Config {
 		secret = hex.EncodeToString(buf)
 	}
 	return Config{
-		Addr:            envOr("GKU_ADDR", "127.0.0.1:8080"),
-		RulepackDir:     envOr("GKU_RULEPACK_DIR", "./rulepacks/default"),
-		PubKeyPath:      envOr("GKU_PUBKEY_PATH", "./rulepacks/dev-pubkey/public.pem"),
-		AuditPath:       envOr("GKU_AUDIT_PATH", "./audit.jsonl"),
-		Workspace:       envOr("GKU_WORKSPACE", "./workspace"),
-		ApprovalSecret:  secret,
-		SandboxMode:     envOr("GKU_SANDBOX_MODE", "auto"),
-		UnsafeDevMode:   envOr("GKU_UNSAFE_DEV_MODE", "") == "1",
-		MaxRequestBytes: envInt64Or("GKU_MAX_REQUEST_BYTES", 256*1024),
-		MaxFsWriteBytes: envIntOr("GKU_MAX_FS_WRITE_BYTES", 64*1024),
-		RateLimitRPS:    envFloatOr("GKU_RL_RPS", 5.0),
-		RateLimitBurst:  envIntOr("GKU_RL_BURST", 20),
-		ProfileName:     envOr("GKU_PROFILE", ""),
-		ProfileFile:     envOr("GKU_PROFILE_FILE", ""),
-		WebhookURL:      envOr("GKU_WEBHOOK_URL", ""),
-		WebhookSecret:   envOr("GKU_WEBHOOK_SECRET", ""),
+		Addr:                   envOr("GKU_ADDR", "127.0.0.1:8080"),
+		RulepackDir:            envOr("GKU_RULEPACK_DIR", "./rulepacks/default"),
+		PubKeyPath:             envOr("GKU_PUBKEY_PATH", "./rulepacks/dev-pubkey/public.pem"),
+		AuditPath:              envOr("GKU_AUDIT_PATH", "./audit.jsonl"),
+		Workspace:              envOr("GKU_WORKSPACE", "./workspace"),
+		ApprovalSecret:         secret,
+		SandboxMode:            envOr("GKU_SANDBOX_MODE", "auto"),
+		UnsafeDevMode:          envOr("GKU_UNSAFE_DEV_MODE", "") == "1",
+		MaxRequestBytes:        envInt64Or("GKU_MAX_REQUEST_BYTES", 256*1024),
+		MaxFsWriteBytes:        envIntOr("GKU_MAX_FS_WRITE_BYTES", 64*1024),
+		RateLimitRPS:           envFloatOr("GKU_RL_RPS", 5.0),
+		RateLimitBurst:         envIntOr("GKU_RL_BURST", 20),
+		ProfileName:            envOr("GKU_PROFILE", ""),
+		ProfileFile:            envOr("GKU_PROFILE_FILE", ""),
+		WebhookURL:             envOr("GKU_WEBHOOK_URL", ""),
+		WebhookSecret:          envOr("GKU_WEBHOOK_SECRET", ""),
 		AdvisoriesPath:         envOr("GKU_ADVISORIES_PATH", ""),
 		MCPUpstream:            envOr("GKU_MCP_UPSTREAM", ""),
 		QuarantineDir:          envOr("GKU_QUARANTINE_DIR", ""),

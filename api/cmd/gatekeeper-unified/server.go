@@ -41,6 +41,7 @@ const (
 	reasonRateLimited            = "rate_limited"
 	reasonInvalidApprovalMode    = "invalid_approval_mode"
 	reasonCapabilityEscalation   = "capability_escalation"
+	reasonProxyModeScopedOnly    = "proxy_mode_scoped_only"
 )
 
 type UnifiedServer struct {
@@ -61,13 +62,13 @@ type UnifiedServer struct {
 	activeProfile *profiles.Profile
 	budgets       *budget.Store
 
-	scanner    *injection.Scanner
-	webhooksMu sync.RWMutex
-	wh         *webhooks.Dispatcher
-	advStore   *advisories.Store
-	quickRules *quickrules.Store
-	quarantine     *quarantine.Store
-	stopIntegrity  context.CancelFunc
+	scanner       *injection.Scanner
+	webhooksMu    sync.RWMutex
+	wh            *webhooks.Dispatcher
+	advStore      *advisories.Store
+	quickRules    *quickrules.Store
+	quarantine    *quarantine.Store
+	stopIntegrity context.CancelFunc
 }
 
 type ApproveRequest struct {
@@ -500,6 +501,10 @@ func (s *UnifiedServer) handleApprove(w http.ResponseWriter, r *http.Request, ap
 		http.Error(w, "approval not pending", http.StatusNotFound)
 		return
 	}
+	if approval.Origin == "mcp_proxy" && approvalMode == model.ApprovalModeOneShotRunNow {
+		writeJSONError(w, http.StatusBadRequest, reasonProxyModeScopedOnly)
+		return
+	}
 	var verifiedClaims *approvals.ArtifactClaims
 	if strings.TrimSpace(req.ApprovalArtifact) != "" {
 		claims, reason, valid := s.approvalSigner.VerifyAndConsume(strings.TrimSpace(req.ApprovalArtifact), time.Now().UTC())
@@ -709,13 +714,13 @@ func (s *UnifiedServer) handleRulesets(w http.ResponseWriter, r *http.Request) {
 			},
 			"blocked": map[string]any{
 				"sensitive_paths": cfg.Blocked.SensitivePaths,
-				"shell_argv0":    cfg.Blocked.ShellExecArgv0,
-				"shell_patterns": cfg.Blocked.ShellExecPatterns,
+				"shell_argv0":     cfg.Blocked.ShellExecArgv0,
+				"shell_patterns":  cfg.Blocked.ShellExecPatterns,
 			},
 			"git": map[string]any{
-				"commit_level":    cfg.Git.CommitLevel,
-				"push_level":      cfg.Git.PushLevel,
-				"pr_level":        cfg.Git.PRLevel,
+				"commit_level":     cfg.Git.CommitLevel,
+				"push_level":       cfg.Git.PushLevel,
+				"pr_level":         cfg.Git.PRLevel,
 				"blocked_branches": cfg.Git.BlockedBranches,
 			},
 			"trifecta": map[string]any{
