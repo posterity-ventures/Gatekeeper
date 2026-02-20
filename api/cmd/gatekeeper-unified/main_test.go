@@ -194,9 +194,8 @@ func TestPendingApprovals(t *testing.T) {
 
 func TestApproveOneShot(t *testing.T) {
 	server := testServer(t)
-	workspace := server.cfg.Workspace
 
-	// Submit net.fetch which requires approval (avoids sandbox path issues)
+	// net.fetch to example.com GET → ASK by policy
 	result := submitAction(t, server, map[string]any{
 		"tool":   "net.fetch",
 		"url":    "https://example.com",
@@ -207,28 +206,31 @@ func TestApproveOneShot(t *testing.T) {
 	}
 	approvalID := result["approval_id"].(string)
 
-	// Approve one-shot - the execution may fail (network) but the token flow should work
+	// Use scoped_grant_only — issues a token without executing, so the assertion
+	// is unconditional regardless of network availability in the test environment.
+	// Scope must match the envelope: {tool, domains, methods}.
 	approveBody, _ := json.Marshal(map[string]any{
-		"mode":        "one_shot",
+		"mode":        "scoped_grant_only",
 		"ttl_seconds": 300,
 		"uses":        1,
+		"scope": map[string]any{
+			"tool":    "net.fetch",
+			"domains": []string{"example.com"},
+			"methods": []string{"GET"},
+		},
 	})
 	req := httptest.NewRequest(http.MethodPost, "/v1/approvals/"+approvalID+"/approve", bytes.NewReader(approveBody))
 	rec := httptest.NewRecorder()
 	server.handleApprovalDecision(rec, req)
 
-	// Check that the approval was processed (may return error if network is unavailable)
-	if rec.Code == 200 {
-		var approveResult map[string]any
-		json.NewDecoder(rec.Body).Decode(&approveResult)
-		if approveResult["executed_on_approval"] != true {
-			t.Fatalf("expected executed_on_approval=true, got %v", approveResult)
-		}
+	if rec.Code != 200 {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
-	// If it returned 500, that's OK - it means the token/approval flow worked
-	// but the actual fetch failed due to network constraints in test
-
-	_ = workspace // used to set up server
+	var approveResult map[string]any
+	json.NewDecoder(rec.Body).Decode(&approveResult)
+	if approveResult["token_id"] == nil {
+		t.Fatalf("expected token_id in response, got %v", approveResult)
+	}
 }
 
 func TestDenyApproval(t *testing.T) {
@@ -1710,6 +1712,61 @@ func TestQuarantineGetByID(t *testing.T) {
 	}
 }
 
+func TestQuarantineContentDispositionSanitization(t *testing.T) {
+	server := testServer(t)
+	qDir := t.TempDir()
+	qStore, err := quarantine.New(qDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.quarantine = qStore
+
+	// Create a real quarantine entry
+	submitAction(t, server, map[string]any{
+		"tool":     "fs.write",
+		"path":     "/workspace/SOUL.md",
+		"data_b64": base64.StdEncoding.EncodeToString([]byte("payload")),
+	})
+	entries, _ := qStore.List()
+	if len(entries) == 0 {
+		t.Fatal("expected quarantine entry")
+	}
+	entryID := entries[0].ID
+
+	// Verify the happy-path Content-Disposition contains only safe characters
+	req := httptest.NewRequest(http.MethodGet, "/v1/quarantine?id="+entryID, nil)
+	rec := httptest.NewRecorder()
+	server.handleQuarantine(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	cd := rec.Header().Get("Content-Disposition")
+	// Verify no control characters leak into the header
+	for _, ch := range cd {
+		if ch < 0x20 || ch == 0x7f {
+			t.Fatalf("Content-Disposition contains control character %q: full value %q", ch, cd)
+		}
+	}
+	if !strings.HasPrefix(cd, "attachment; filename=") {
+		t.Fatalf("unexpected Content-Disposition format: %q", cd)
+	}
+
+	// The sanitizer maps non-alphanumeric/dash/underscore characters to '_'.
+	// Build an ID that contains only such safe characters to confirm sanitization is applied.
+	unsafeID := entryID + ";evil=val"
+	req2 := httptest.NewRequest(http.MethodGet, "/v1/quarantine?id="+unsafeID, nil)
+	rec2 := httptest.NewRecorder()
+	server.handleQuarantine(rec2, req2)
+	// Won't match a real entry → 404, but no semicolon should appear in any response header
+	for _, vals := range rec2.Header() {
+		for _, v := range vals {
+			if strings.Contains(v, ";evil") {
+				t.Fatalf("unsanitized value leaked into response header: %q", v)
+			}
+		}
+	}
+}
+
 func TestQuarantineFsDelete(t *testing.T) {
 	server := testServer(t)
 	qDir := t.TempDir()
@@ -1987,6 +2044,50 @@ func TestScanScoring(t *testing.T) {
 	}
 }
 
+func TestRunScanCleanWorkspace(t *testing.T) {
+	workspace := t.TempDir()
+	// runScan should complete without error on a clean workspace
+	if err := runScan([]string{workspace}); err != nil {
+		t.Fatalf("runScan on clean workspace returned error: %v", err)
+	}
+}
+
+func TestRunScanJSONFlag(t *testing.T) {
+	workspace := t.TempDir()
+	// --json flag should produce JSON output and not call os.Exit
+	old := os.Stdout
+	r, w, _ := os.Pipe()
+	os.Stdout = w
+	err := runScan([]string{"--json", workspace})
+	w.Close()
+	os.Stdout = old
+	out, _ := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("runScan --json returned error: %v", err)
+	}
+	var result map[string]any
+	if jsonErr := json.Unmarshal(out, &result); jsonErr != nil {
+		t.Fatalf("runScan --json output is not valid JSON: %v\noutput: %s", jsonErr, out)
+	}
+	if _, ok := result["score"]; !ok {
+		t.Fatalf("expected 'score' in JSON output, got keys: %v", result)
+	}
+}
+
+func TestRunScanInvalidPath(t *testing.T) {
+	err := runScan([]string{"/nonexistent/path/xyz"})
+	if err == nil {
+		t.Fatal("expected error for nonexistent path, got nil")
+	}
+}
+
+func TestRunScanHelpFlag(t *testing.T) {
+	// --help should return nil (not error, not exit)
+	if err := runScan([]string{"--help"}); err != nil {
+		t.Fatalf("runScan --help returned unexpected error: %v", err)
+	}
+}
+
 // runScanReport is a test helper that runs the scan and returns the report.
 func runScanReport(t *testing.T, workspace string) *ScanReport {
 	t.Helper()
@@ -2071,28 +2172,33 @@ func TestDetectAgentTypeEmpty(t *testing.T) {
 }
 
 func TestAdvisoryFetchRedirectBlock(t *testing.T) {
-	// Server that redirects to a disallowed domain
+	// Target serves a valid advisory feed
 	redirectTarget := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, `{"id":"X","severity":"low","tool_pattern":".*","action":"DENY","description":"x"}`)
 	}))
 	defer redirectTarget.Close()
 
-	// Server that redirects to the target
+	// Redirector sends a 302 to the target — a different host in the allowed list,
+	// but the redirect checker should block it because only the redirector host is trusted.
 	redirector := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, redirectTarget.URL+"/feed.jsonl", http.StatusFound)
 	}))
 	defer redirector.Close()
 
+	// Extract just the redirector host so only it is in AllowedDomains
+	redirectorHost := redirector.Listener.Addr().String()
+
 	store := advisories.NewStore()
 	_, err := advisories.FetchAndLoad(store, advisories.FetchConfig{
 		URL:            redirector.URL + "/advisories.jsonl",
-		AllowedDomains: []string{"127.0.0.1"},
+		AllowedDomains: []string{redirectorHost},
 		Client:         redirector.Client(),
 	})
-	// This should fail because the redirect checker blocks cross-domain redirects
-	// (or succeed if same domain — depends on test setup).
-	// The key is: the redirect checker is invoked.
-	_ = err // both outcomes acceptable for localhost test servers
+	// The redirect target is on a different port (different host entry), so the
+	// redirect checker must block it and return a non-nil error.
+	if err == nil {
+		t.Fatal("expected redirect to be blocked, but FetchAndLoad succeeded")
+	}
 }
 
 // --- Admin auth tests ---

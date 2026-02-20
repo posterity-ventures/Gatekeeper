@@ -403,14 +403,17 @@ func checkFilePermissions(workspace string, report *ScanReport) {
 
 func checkNetworkExposure(report *ScanReport) {
 	for _, port := range agentPorts {
-		conn, err := net.DialTimeout("tcp", fmt.Sprintf("0.0.0.0:%d", port), 200*time.Millisecond)
+		// Dial localhost to check if the port is open; note this cannot
+		// distinguish 127.0.0.1-only from 0.0.0.0 bindings without parsing
+		// /proc/net/tcp or lsof, so we report as a potential exposure.
+		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 200*time.Millisecond)
 		if err == nil {
 			conn.Close()
 			report.Findings = append(report.Findings, ScanFinding{
-				Severity:    "HIGH",
+				Severity:    "MEDIUM",
 				Category:    "network",
-				Title:       fmt.Sprintf("Service listening on 0.0.0.0:%d", port),
-				Detail:      "An agent or service is listening on all interfaces. It may be accessible from the network.",
+				Title:       fmt.Sprintf("Service listening on port %d", port),
+				Detail:      "An agent or service is reachable on this port. Verify it is bound to 127.0.0.1 and not 0.0.0.0.",
 				Remediation: "Bind to 127.0.0.1 instead of 0.0.0.0. Add authentication if remote access is needed.",
 			})
 		}

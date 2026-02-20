@@ -3,6 +3,7 @@ package quarantine
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -187,7 +188,11 @@ func (s *Store) evict() {
 		}
 		totalSize -= int64(oldest.Size)
 
-		os.Remove(metaPath)
-		os.Remove(filepath.Join(s.dir, oldest.ID+".dat"))
+		if err := os.Remove(metaPath); err != nil && !os.IsNotExist(err) {
+			log.Printf("quarantine: evict: remove %s: %v", metaPath, err)
+		}
+		if err := os.Remove(filepath.Join(s.dir, oldest.ID+".dat")); err != nil && !os.IsNotExist(err) {
+			log.Printf("quarantine: evict: remove %s.dat: %v", oldest.ID, err)
+		}
 	}
 }
