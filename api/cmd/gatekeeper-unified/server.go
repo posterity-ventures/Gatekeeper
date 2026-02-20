@@ -1381,6 +1381,7 @@ func (s *UnifiedServer) handleQuarantine(w http.ResponseWriter, r *http.Request)
 	if id != "" {
 		data, err := s.quarantine.Get(id)
 		if err != nil {
+			log.Printf("quarantine: get %q: %v", id, err)
 			http.Error(w, "entry not found", http.StatusNotFound)
 			return
 		}
@@ -1488,6 +1489,7 @@ func (s *UnifiedServer) signApprovalArtifact(approval model.Approval, mode strin
 	}
 	token, err := s.approvalSigner.Sign(claims)
 	if err != nil {
+		log.Printf("approval artifact signing failed for %s: %v", approval.ID, err)
 		return ""
 	}
 	return token

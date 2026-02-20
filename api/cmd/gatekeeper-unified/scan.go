@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
@@ -173,16 +174,24 @@ func runScan(args []string) error {
 	}
 
 	// Output
+	var outputErr error
 	switch outputFormat {
 	case "json":
-		return outputJSON(report)
+		outputErr = outputJSON(report)
 	case "markdown":
-		return outputMarkdown(report)
+		outputErr = outputMarkdown(report)
 	case "badge":
-		return outputBadge(report)
+		outputErr = outputBadge(report)
 	default:
-		return outputTerminal(report)
+		outputErr = outputTerminal(report)
 	}
+	// outputTerminal returns a scanExitError to signal a non-zero exit code.
+	// We handle the exit here (in main-path code) rather than inside the function.
+	var exitErr *scanExitError
+	if errors.As(outputErr, &exitErr) {
+		os.Exit(exitErr.code)
+	}
+	return outputErr
 }
 
 func printScanUsage() {
@@ -566,18 +575,26 @@ func outputTerminal(report *ScanReport) error {
 	fmt.Printf("  %sFull report:%s gatekeeper scan --json %s\n", bold, resetColor, report.Workspace)
 	fmt.Printf("  %sREADME badge:%s gatekeeper scan --badge %s\n\n", bold, resetColor, report.Workspace)
 
-	// Exit code based on severity
+	// Return a sentinel error encoding the exit code so callers can decide
 	for _, f := range report.Findings {
 		if f.Severity == "CRITICAL" {
-			os.Exit(2)
+			return &scanExitError{code: 2}
 		}
 	}
 	for _, f := range report.Findings {
 		if f.Severity == "HIGH" {
-			os.Exit(1)
+			return &scanExitError{code: 1}
 		}
 	}
 	return nil
+}
+
+// scanExitError carries a desired process exit code from outputTerminal.
+// runScan inspects this error to call os.Exit with the correct code.
+type scanExitError struct{ code int }
+
+func (e *scanExitError) Error() string {
+	return fmt.Sprintf("scan exit code %d", e.code)
 }
 
 func outputJSON(report *ScanReport) error {

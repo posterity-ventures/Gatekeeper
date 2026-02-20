@@ -206,7 +206,9 @@ func prepareOpenClawEnv(gkPort int, workspace, pluginDir string) (string, func()
 
 	// Generate a random token for the OpenClaw gateway
 	tokenBytes := make([]byte, 16)
-	rand.Read(tokenBytes)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		return "", nil, fmt.Errorf("generate gateway token: %w", err)
+	}
 	gwToken := hex.EncodeToString(tokenBytes)
 
 	config := map[string]any{
@@ -261,7 +263,6 @@ func startEmbeddedServer(cfg Config) (int, func(), error) {
 	if err != nil {
 		return 0, nil, fmt.Errorf("build server: %w", err)
 	}
-	_ = server // server is used via handler closure
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -277,6 +278,9 @@ func startEmbeddedServer(cfg Config) (int, func(), error) {
 	}()
 
 	shutdown := func() {
+		if server.stopIntegrity != nil {
+			server.stopIntegrity()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		if err := httpServer.Shutdown(ctx); err != nil {
@@ -571,7 +575,7 @@ func runAgent(args []string) error {
 		Workspace:       rc.Workspace,
 		ApprovalSecret:  hex.EncodeToString(secret),
 		SandboxMode:     "auto",
-		UnsafeDevMode:   true,
+		UnsafeDevMode:   false,
 		MaxRequestBytes: 256 * 1024,
 		MaxFsWriteBytes: 64 * 1024,
 		RateLimitRPS:    50.0,

@@ -108,6 +108,7 @@ func (a *MCPAdapter) SubmitAction(_ context.Context, action mcpPkg.Action, token
 				MaxOutputTokens: bl.MaxOutputTokens,
 			})
 			if !b.HasRemaining() {
+				a.server.metrics.BudgetExceededTotal.Inc()
 				return &mcpPkg.SubmitResponse{
 					Decision:   "DENY",
 					Risk:       "BLOCKED",

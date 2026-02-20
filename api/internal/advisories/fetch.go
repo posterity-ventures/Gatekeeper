@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -85,18 +86,25 @@ func FetchAndLoad(store *Store, cfg FetchConfig) (int, error) {
 	}
 
 	count := 0
+	skipped := 0
+	lineNum := 0
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
+		lineNum++
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		var adv Advisory
 		if err := json.Unmarshal([]byte(line), &adv); err != nil {
+			log.Printf("advisory fetch: line %d: malformed JSON: %v", lineNum, err)
+			skipped++
 			continue
 		}
 		if adv.ID == "" || adv.ToolPattern == "" {
+			log.Printf("advisory fetch: line %d: missing id or tool_pattern, skipping", lineNum)
+			skipped++
 			continue
 		}
 		store.Add(adv)
@@ -104,6 +112,9 @@ func FetchAndLoad(store *Store, cfg FetchConfig) (int, error) {
 	}
 	if err := scanner.Err(); err != nil {
 		return count, fmt.Errorf("advisory fetch: read body: %w", err)
+	}
+	if skipped > 0 {
+		log.Printf("advisory fetch: loaded %d of %d advisories (%d skipped: malformed)", count, count+skipped, skipped)
 	}
 
 	return count, nil

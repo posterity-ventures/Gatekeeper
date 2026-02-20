@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,7 +79,8 @@ func (w *Watchdog) Init() error {
 
 	return filepath.Walk(w.workspace, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
-			return nil // skip inaccessible paths
+			log.Printf("integrity watchdog: skipping %s: %v", path, err)
+			return nil
 		}
 		if info.IsDir() {
 			return nil
@@ -88,7 +90,8 @@ func (w *Watchdog) Init() error {
 		}
 		state, err := computeFileState(path)
 		if err != nil {
-			return nil // skip unreadable files
+			log.Printf("integrity watchdog: cannot baseline %s: %v", path, err)
+			return nil
 		}
 		w.baselines[path] = state
 		return nil
