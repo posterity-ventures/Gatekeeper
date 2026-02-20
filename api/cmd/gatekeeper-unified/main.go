@@ -311,7 +311,7 @@ func buildServer(cfg Config) (*UnifiedServer, http.Handler, error) {
 	mux.HandleFunc("/v1/advisories", adminWrap(server.handleAdvisories))
 	mux.HandleFunc("/v1/rules/quick", adminWrap(server.handleQuickRules))
 	mux.HandleFunc("/v1/approvals/bulk", adminWrap(server.handleBulkApprovalAction))
-	mux.HandleFunc("/v1/quarantine", server.handleQuarantine)
+	mux.HandleFunc("/v1/quarantine", adminWrap(server.handleQuarantine))
 	mux.HandleFunc("/healthz", server.handleHealthz)
 	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	mux.Handle("/ui/", http.StripPrefix("/ui/", noCacheHandler(http.FileServer(http.FS(uiFS)))))
@@ -475,10 +475,6 @@ func envFloatOr(key string, fallback float64) float64 {
 func withAdminAuth(secret string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if secret == "" {
-			next(w, r)
-			return
-		}
-		if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
 			next(w, r)
 			return
 		}

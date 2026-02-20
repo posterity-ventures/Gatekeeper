@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -375,10 +377,18 @@ func (s *UnifiedServer) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		// Quarantine capture for denied filesystem operations
 		if s.quarantine != nil && (action.Tool == "fs.write" || action.Tool == "fs.delete") {
 			var data []byte
+			var decErr error
 			if action.DataB64 != "" {
-				data, _ = base64.StdEncoding.DecodeString(action.DataB64)
+				data, decErr = base64.StdEncoding.DecodeString(action.DataB64)
+				if decErr != nil {
+					log.Printf("quarantine: failed to decode base64 payload for %s: %v", actionHash, decErr)
+				}
 			}
-			qID := fmt.Sprintf("q-%d", time.Now().UnixNano())
+			qRandBytes := make([]byte, 8)
+			if _, err := rand.Read(qRandBytes); err != nil {
+				log.Printf("quarantine: failed to generate random ID: %v", err)
+			}
+			qID := fmt.Sprintf("q-%s", hex.EncodeToString(qRandBytes))
 			if qErr := s.quarantine.Capture(quarantine.Entry{
 				ID:        qID,
 				Time:      time.Now().UTC(),
@@ -1439,8 +1449,13 @@ func (s *UnifiedServer) handleBulkApprovalAction(w http.ResponseWriter, r *http.
 			ActionHash:    approval.ActionHash,
 		}
 		token = s.tokens.Issue(token)
-		s.tokens.ValidateAndConsume(token.TokenID, approval.Action)
-		execResult, _ := s.executeAction(approval.Action, s.getEngine().Config.Allow.ShellExec.Argv0, nil)
+		if ok, _, _ := s.tokens.ValidateAndConsume(token.TokenID, approval.Action); !ok {
+			log.Printf("bulk approve: token validation failed for approval %s", approval.ID)
+		}
+		execResult, execErr := s.executeAction(approval.Action, s.getEngine().Config.Allow.ShellExec.Argv0, nil)
+		if execErr != nil {
+			log.Printf("bulk approve: execution error for approval %s: %v", approval.ID, execErr)
+		}
 		s.approvals.Approve(id, model.ApprovalModeOneShotRunNow, token.TokenID, true, true)
 		s.emit("approval_decided", map[string]any{
 			"approval_id": approval.ID,

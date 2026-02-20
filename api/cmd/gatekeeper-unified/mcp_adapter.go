@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -240,10 +243,18 @@ func (a *MCPAdapter) SubmitAction(_ context.Context, action mcpPkg.Action, token
 		// Quarantine capture for denied filesystem operations
 		if a.server.quarantine != nil && (modelAction.Tool == "fs.write" || modelAction.Tool == "fs.delete") {
 			var data []byte
+			var decErr error
 			if modelAction.DataB64 != "" {
-				data, _ = base64.StdEncoding.DecodeString(modelAction.DataB64)
+				data, decErr = base64.StdEncoding.DecodeString(modelAction.DataB64)
+				if decErr != nil {
+					log.Printf("quarantine: failed to decode base64 payload for %s: %v", actionHash, decErr)
+				}
 			}
-			qID := fmt.Sprintf("q-%d", time.Now().UnixNano())
+			qRandBytes := make([]byte, 8)
+			if _, err := rand.Read(qRandBytes); err != nil {
+				log.Printf("quarantine: failed to generate random ID: %v", err)
+			}
+			qID := fmt.Sprintf("q-%s", hex.EncodeToString(qRandBytes))
 			if qErr := a.server.quarantine.Capture(quarantine.Entry{
 				ID:        qID,
 				Time:      time.Now().UTC(),

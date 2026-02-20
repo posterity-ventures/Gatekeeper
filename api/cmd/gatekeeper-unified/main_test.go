@@ -2144,7 +2144,7 @@ func TestAdminAuthAllowsMutationWithSecret(t *testing.T) {
 	}
 }
 
-func TestAdminAuthAllowsGETWithoutSecret(t *testing.T) {
+func TestAdminAuthRequiresSecretForGET(t *testing.T) {
 	cfg := testEmbeddedServerConfig(t)
 	cfg.AdminSecret = "test-admin-secret"
 	_, handler, err := buildServer(cfg)
@@ -2154,14 +2154,26 @@ func TestAdminAuthAllowsGETWithoutSecret(t *testing.T) {
 	ts := httptest.NewServer(handler)
 	defer ts.Close()
 
-	// GET to /v1/rules/quick without secret should succeed (read-only)
+	// GET to /v1/rules/quick without secret should now return 401
 	resp, err := http.Get(ts.URL + "/v1/rules/quick")
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200, got %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", resp.StatusCode)
+	}
+
+	// GET with correct secret should succeed
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/rules/quick", nil)
+	req.Header.Set("X-GK-Admin-Secret", "test-admin-secret")
+	resp2, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 with secret, got %d", resp2.StatusCode)
 	}
 }
 
@@ -2229,7 +2241,7 @@ func TestAdminAuthBlocksAdvisoryPost(t *testing.T) {
 	}
 }
 
-func TestAdminAuthAllowsAdvisoryGet(t *testing.T) {
+func TestAdminAuthRequiresSecretForAdvisoryGet(t *testing.T) {
 	cfg := testEmbeddedServerConfig(t)
 	cfg.AdminSecret = "test-admin-secret"
 	_, handler, err := buildServer(cfg)
@@ -2239,13 +2251,26 @@ func TestAdminAuthAllowsAdvisoryGet(t *testing.T) {
 	ts := httptest.NewServer(handler)
 	defer ts.Close()
 
+	// GET without secret should now return 401
 	resp, err := http.Get(ts.URL + "/v1/advisories")
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 for advisory GET, got %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for advisory GET without secret, got %d", resp.StatusCode)
+	}
+
+	// GET with correct secret should succeed
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/advisories", nil)
+	req.Header.Set("X-GK-Admin-Secret", "test-admin-secret")
+	resp2, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for advisory GET with secret, got %d", resp2.StatusCode)
 	}
 }
 
