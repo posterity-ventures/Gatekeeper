@@ -31,11 +31,14 @@ Expected runtime:
 3. `scripts/test_gatekeeper_doctor.sh`
 4. `scripts/test_openclaw_security.sh`
 5. `scripts/test_mcp_integration.sh`
+6. `scripts/test_reference_agent_trifecta_e2e.sh`
+7. `scripts/test_net_fetch_policy.sh`
+8. `scripts/test_egress_drift_failclosed.sh`
 
 Expected runtime:
 
-- Typical: 12-30 minutes
-- Upper bound target: < 50 minutes
+- Typical: 15-35 minutes
+- Upper bound target: < 55 minutes
 
 Strict mode behavior:
 

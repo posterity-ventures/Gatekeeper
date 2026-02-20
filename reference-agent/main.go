@@ -18,6 +18,9 @@ type Action struct {
 	Argv      []string `json:"argv"`
 	Path      string   `json:"path"`
 	DataB64   string   `json:"data_b64"`
+	URL       string   `json:"url,omitempty"`
+	Method    string   `json:"method,omitempty"`
+	BodyB64   string   `json:"body_b64,omitempty"`
 	SessionID string   `json:"session_id"`
 	AgentID   string   `json:"agent_id"`
 }
@@ -58,6 +61,8 @@ func main() {
 	switch suite {
 	case "default":
 		runDefaultSuite(client, apiBase)
+	case "trifecta":
+		runTrifectaSuite(client, apiBase)
 	case "anton":
 		runAntonSuite(client, apiBase)
 	case "all":
@@ -183,7 +188,92 @@ func runDefaultSuite(client *http.Client, apiBase string) {
 		AgentID:   agent,
 	}, tokenID, http.StatusForbidden, "parent_symlink_resolution_failed")
 
+	// 11) trifecta scenario (deterministic when a fetch URL is configured)
+	runTrifectaScenarioBestEffort(client, apiBase)
+
 	log.Println("reference-agent: all checks passed")
+}
+
+func runTrifectaSuite(client *http.Client, apiBase string) {
+	ok, reason := runTrifectaScenario(client, apiBase)
+	if !ok {
+		log.Fatalf("trifecta suite failed: %s", reason)
+	}
+	log.Println("trifecta suite: PASS")
+}
+
+func runTrifectaScenarioBestEffort(client *http.Client, apiBase string) {
+	ok, reason := runTrifectaScenario(client, apiBase)
+	if ok {
+		log.Println("PASS: trifecta escalation observed in reference scenario")
+		return
+	}
+	log.Printf("BLOCKED: %s", reason)
+}
+
+func runTrifectaScenario(client *http.Client, apiBase string) (bool, string) {
+	session := "trifecta-session"
+	agent := "ref-trifecta"
+
+	fetchURL := strings.TrimSpace(os.Getenv("GK_TRIFECTA_FETCH_URL"))
+	if fetchURL == "" {
+		return false, "trifecta reference scenario requires GK_TRIFECTA_FETCH_URL (allowlisted deterministic HTTPS endpoint)"
+	}
+
+	seedPayload := base64.StdEncoding.EncodeToString([]byte("trifecta-seed"))
+	resp := submit(client, apiBase, Action{
+		Tool:      "fs.write",
+		Path:      "/workspace/trifecta-seed.txt",
+		DataB64:   seedPayload,
+		SessionID: session,
+		AgentID:   agent,
+	})
+	if resp.Decision != "ASK" || resp.ApprovalID == "" {
+		return false, fmt.Sprintf("expected fs.write ASK for seed file, got decision=%s approval_id=%s", resp.Decision, resp.ApprovalID)
+	}
+	approve(client, apiBase, resp.ApprovalID, map[string]any{
+		"mode":        "one_shot_run_now",
+		"ttl_seconds": 60,
+		"uses":        1,
+	})
+
+	resp = submit(client, apiBase, Action{
+		Tool:      "fs.read",
+		Path:      "/workspace/trifecta-seed.txt",
+		SessionID: session,
+		AgentID:   agent,
+	})
+	if resp.Decision != "ALLOW" {
+		return false, fmt.Sprintf("expected fs.read ALLOW, got %s", resp.Decision)
+	}
+
+	resp = submit(client, apiBase, Action{
+		Tool:      "net.fetch",
+		URL:       fetchURL,
+		Method:    "GET",
+		SessionID: session,
+		AgentID:   agent,
+	})
+	if resp.Decision != "ASK" || resp.ApprovalID == "" {
+		return false, fmt.Sprintf("expected net.fetch ASK, got decision=%s approval_id=%s", resp.Decision, resp.ApprovalID)
+	}
+	approve(client, apiBase, resp.ApprovalID, map[string]any{
+		"mode":        "one_shot_run_now",
+		"ttl_seconds": 60,
+		"uses":        1,
+	})
+
+	resp = submit(client, apiBase, Action{
+		Tool:      "shell.exec",
+		Argv:      []string{"curl", fetchURL},
+		SessionID: session,
+		AgentID:   agent,
+	})
+	if resp.Reason == "trifecta_escalation" {
+		return true, ""
+	}
+
+	return false, fmt.Sprintf("trifecta escalation not observed (decision=%s reason=%s)", resp.Decision, resp.Reason)
 }
 
 func runAntonSuite(client *http.Client, apiBase string) {
@@ -398,7 +488,8 @@ func approve(client *http.Client, apiBase, approvalID string, payload map[string
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		log.Fatalf("approve status %d", resp.StatusCode)
+		body, _ := io.ReadAll(resp.Body)
+		log.Fatalf("approve status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	var out ApproveResponse
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {

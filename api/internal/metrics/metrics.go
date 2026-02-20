@@ -7,18 +7,20 @@ import (
 )
 
 type Metrics struct {
-	RequestsTotal          *prometheus.CounterVec
-	ApprovalsTotal         *prometheus.CounterVec
-	ExecutionSeconds       *prometheus.HistogramVec
-	PolicyEvalSeconds      prometheus.Histogram
-	ActiveTokens           prometheus.Gauge
-	DeniesTotal            *prometheus.CounterVec
-	ApprovalLatencySeconds *prometheus.HistogramVec
-	RejectionsTotal        *prometheus.CounterVec
-	RateLimitedTotal       *prometheus.CounterVec
-	BudgetConsumedUSD      prometheus.Gauge
-	BudgetRemainingPercent prometheus.Gauge
-	BudgetExceededTotal    prometheus.Counter
+	RequestsTotal            *prometheus.CounterVec
+	ApprovalsTotal           *prometheus.CounterVec
+	ExecutionSeconds         *prometheus.HistogramVec
+	PolicyEvalSeconds        prometheus.Histogram
+	ActiveTokens             prometheus.Gauge
+	DeniesTotal              *prometheus.CounterVec
+	ApprovalLatencySeconds   *prometheus.HistogramVec
+	RejectionsTotal          *prometheus.CounterVec
+	RateLimitedTotal         *prometheus.CounterVec
+	TrifectaEscalationsTotal *prometheus.CounterVec
+	TrifectaSessionsActive   prometheus.Gauge
+	BudgetConsumedUSD        prometheus.Gauge
+	BudgetRemainingPercent   prometheus.Gauge
+	BudgetExceededTotal      prometheus.Counter
 }
 
 func New(reg *prometheus.Registry) *Metrics {
@@ -57,6 +59,14 @@ func New(reg *prometheus.Registry) *Metrics {
 			Name: "gk_rate_limited_total",
 			Help: "Total rate limited requests by scope.",
 		}, []string{"scope"}),
+		TrifectaEscalationsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gk_trifecta_escalations_total",
+			Help: "Total trifecta escalations by tool family.",
+		}, []string{"tool"}),
+		TrifectaSessionsActive: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "gk_trifecta_sessions_active",
+			Help: "Sessions with private_data+untrusted_content+exfiltration legs active.",
+		}),
 		ApprovalLatencySeconds: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "gk_approval_latency_seconds_bucket",
 			Help:    "Approval latency by decision.",
@@ -85,6 +95,8 @@ func New(reg *prometheus.Registry) *Metrics {
 		m.DeniesTotal,
 		m.RejectionsTotal,
 		m.RateLimitedTotal,
+		m.TrifectaEscalationsTotal,
+		m.TrifectaSessionsActive,
 		m.ApprovalLatencySeconds,
 		m.BudgetConsumedUSD,
 		m.BudgetRemainingPercent,

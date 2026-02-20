@@ -28,6 +28,7 @@ import (
 	"gatekeeper/api/internal/runner"
 	"gatekeeper/api/internal/sessions"
 	"gatekeeper/api/internal/tokens"
+	"gatekeeper/api/internal/trifecta"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -42,6 +43,7 @@ const (
 	reasonRateLimited            = "rate_limited"
 	reasonInvalidApprovalMode    = "invalid_approval_mode"
 	reasonCapabilityEscalation   = "capability_escalation"
+	reasonTrifectaEscalation     = "trifecta_escalation"
 )
 
 type Config struct {
@@ -76,6 +78,7 @@ type Server struct {
 	events         *events.Hub
 	metrics        *metrics.Metrics
 	sessions       *sessions.Store
+	trifecta       *trifecta.Tracker
 
 	policyMu    sync.RWMutex
 	engine      *policy.Engine
@@ -124,6 +127,7 @@ func main() {
 		events:         events.NewHub(),
 		metrics:        metrics,
 		sessions:       sessions.NewStore(),
+		trifecta:       trifecta.New(),
 		engine:         engine,
 		meta:           loadResult.Metadata,
 		rateLimiter:    ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst),
@@ -261,6 +265,19 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		s.sessions.Record(action.SessionID, cap, action.Tool, action.Path+action.URL)
 	}
 	s.metrics.PolicyEvalSeconds.Observe(time.Since(startEval).Seconds())
+	if s.trifecta.ShouldEscalate(action.SessionID, action) && result.Decision == "ALLOW" {
+		result.Decision = "ASK"
+		result.Risk = "DISRUPTIVE"
+		result.Reason = reasonTrifectaEscalation
+		result.RuleHits = appendRuleHit(result.RuleHits, reasonTrifectaEscalation)
+		s.metrics.TrifectaEscalationsTotal.WithLabelValues(toolLabel(action.Tool)).Inc()
+		legs := s.trifecta.ActiveLegs(action.SessionID) | trifecta.LegExfiltration
+		s.emit("trifecta_escalation", map[string]any{
+			"session_id":  action.SessionID,
+			"action_hash": actionHash,
+			"legs":        trifecta.LegsString(legs),
+		})
+	}
 
 	decision := result.Decision
 	tokenID := tokenFromRequest(r)
@@ -328,6 +345,8 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), status)
 			return
 		}
+		s.trifecta.RecordFromAction(action.SessionID, action)
+		s.updateTrifectaSessionsGauge()
 		writeJSON(w, map[string]any{
 			"decision":    decision,
 			"risk":        result.Risk,
@@ -590,6 +609,8 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request, approvalI
 			return
 		}
 		executedOnApproval = true
+		s.trifecta.RecordFromAction(approval.Action.SessionID, approval.Action)
+		s.updateTrifectaSessionsGauge()
 	}
 
 	approval, _ = s.approvals.Approve(approvalID, approvalMode, token.TokenID, executedOnApproval, tokenConsumed)
@@ -904,6 +925,13 @@ func (s *Server) updateActiveTokensGauge() {
 	s.metrics.ActiveTokens.Set(float64(len(active)))
 }
 
+func (s *Server) updateTrifectaSessionsGauge() {
+	if s.trifecta == nil {
+		return
+	}
+	s.metrics.TrifectaSessionsActive.Set(float64(s.trifecta.SessionsWithTrifecta()))
+}
+
 func (s *Server) getEngine() *policy.Engine {
 	s.policyMu.RLock()
 	defer s.policyMu.RUnlock()
@@ -1127,6 +1155,18 @@ func normalizedList(values []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func appendRuleHit(ruleHits []string, hit string) []string {
+	if strings.TrimSpace(hit) == "" {
+		return ruleHits
+	}
+	for _, existing := range ruleHits {
+		if existing == hit {
+			return ruleHits
+		}
+	}
+	return append(ruleHits, hit)
 }
 
 func tokenFromRequest(r *http.Request) string {

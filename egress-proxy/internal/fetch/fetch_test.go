@@ -3,6 +3,7 @@ package fetch
 import (
 	"context"
 	"net/http"
+	"net/netip"
 	"testing"
 
 	"gatekeeper/egress-proxy/internal/types"
@@ -46,5 +47,66 @@ func TestDoRejectsDomainOutsideAllowedSet(t *testing.T) {
 	}
 	if ferr.StatusCode != http.StatusForbidden || ferr.Reason != "egress_denied" {
 		t.Fatalf("unexpected error: %d %s", ferr.StatusCode, ferr.Reason)
+	}
+}
+
+func TestValidateResolvedAddrs(t *testing.T) {
+	privateAddr := netip.MustParseAddr("172.31.250.10")
+	publicAddr := netip.MustParseAddr("93.184.216.34")
+
+	tests := []struct {
+		name    string
+		addrs   []netip.Addr
+		cidrs   []string
+		wantOK  bool
+		wantWhy string
+	}{
+		{
+			name:    "empty",
+			addrs:   nil,
+			wantWhy: "dns_failed",
+		},
+		{
+			name:    "private without cidr",
+			addrs:   []netip.Addr{privateAddr},
+			wantWhy: "blocked_host",
+		},
+		{
+			name:    "private with matching cidr",
+			addrs:   []netip.Addr{privateAddr},
+			cidrs:   []string{"172.31.250.10/32"},
+			wantOK:  true,
+			wantWhy: "",
+		},
+		{
+			name:    "private with non-matching cidr",
+			addrs:   []netip.Addr{privateAddr},
+			cidrs:   []string{"10.0.0.0/8"},
+			wantWhy: "egress_denied",
+		},
+		{
+			name:    "public with restrictive cidr mismatch",
+			addrs:   []netip.Addr{publicAddr},
+			cidrs:   []string{"10.0.0.0/8"},
+			wantWhy: "egress_denied",
+		},
+		{
+			name:    "public with no cidr",
+			addrs:   []netip.Addr{publicAddr},
+			wantOK:  true,
+			wantWhy: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ok, reason := validateResolvedAddrs(tt.addrs, tt.cidrs)
+			if ok != tt.wantOK {
+				t.Fatalf("expected ok=%v got %v (reason=%s)", tt.wantOK, ok, reason)
+			}
+			if reason != tt.wantWhy {
+				t.Fatalf("expected reason=%q got %q", tt.wantWhy, reason)
+			}
+		})
 	}
 }

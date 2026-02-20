@@ -15,6 +15,7 @@ bin/
 STATUS.md
 hello.txt
 .github/pr/
+scripts/trifecta-fixture/certs/
 
 # Test artifacts
 audit.jsonl

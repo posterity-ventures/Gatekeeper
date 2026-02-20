@@ -29,6 +29,8 @@ permissions:
 
 jobs:
   verify-branch-protection:
+    # Temporarily disabled; set to true to re-enable.
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

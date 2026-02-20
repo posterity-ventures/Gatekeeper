@@ -8,7 +8,7 @@ services run on internal-only networks.
 
 - Deny-by-default: `net.fetch` is blocked unless policy explicitly allows domains/methods
 - Approval-gated: `net.fetch` requires scoped tokens (ASK -> ALLOW only)
-- SSRF protection: rejects IP literals, localhost, `.local`, and private/reserved ranges
+- SSRF protection: rejects localhost/`.local`; private/reserved destinations are blocked unless explicitly allowed by policy CIDR constraints
 - Minimal logging: host + method only; no full URLs or payloads
 - Strict limits: timeouts and response-size caps; redirects disabled
 
@@ -30,6 +30,7 @@ Environment variables:
 - `GK_EGRESS_ALLOWED_DOMAINS` (comma-separated, default `example.com,mcp-server`)
 - `GK_EGRESS_ALLOWED_METHODS` (comma-separated, default `GET`)
 - `GK_EGRESS_ALLOWED_CIDRS` (comma-separated, optional)
+- `GK_EGRESS_CA_CERT_PATH` (optional PEM root CA bundle for internal HTTPS endpoints)
 
 `egress-proxy` requires the `X-Gatekeeper-Egress-Token` header on all requests except `/healthz`.
 
@@ -71,4 +72,5 @@ sh scripts/test_egress_isolation.sh
 ```
 scripts/test_net_fetch_policy.sh
 scripts/test_egress_drift_failclosed.sh
+scripts/test_reference_agent_trifecta_e2e.sh
 ```

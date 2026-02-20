@@ -62,13 +62,21 @@ Prevent AI agents from executing destructive/disruptive actions on a system unle
   - usage limits
 - Tokens bind permissions to session/agent identity
 
-### 4.4 Sandbox execution
+### 4.4 Trifecta escalation
+- Gatekeeper tracks whether a session has accumulated:
+  - private data access
+  - untrusted content exposure
+  - an exfiltration vector
+- Once all three are present, exfiltration actions are escalated from `ALLOW` to `ASK`.
+- This escalation is monotone and does not weaken `DENY`/`BLOCKED`.
+
+### 4.5 Sandbox execution
 - Approved actions execute inside constrained container runner
 - Non-root execution
 - Minimal mounts: /workspace and optional /output
 - Resource limits where possible
 
-### 4.5 Auditability
+### 4.6 Auditability
 - Append-only JSONL audit log for every attempt
 - UI live event feed for transparency
 - Prometheus metrics for tracking behavior at scale
