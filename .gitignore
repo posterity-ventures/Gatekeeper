@@ -27,3 +27,19 @@ test-results/
 *-test-*.png
 gatekeeper-unified-test
 docs/designs/screenshots/
+
+# PR10 demo media artifacts (keep local, do not track)
+/approvals-*.png
+/audit-tab.png
+/dashboard-tab.png
+/policy-tab.png
+/sessions-*.png
+/test*-*.png
+/gatekeeper-ui-*.png
+/e2e-*.png
+/e2e_demo.gif
+/e2e_demo.mp4
+/demo_user_flow.gif
+/demo_user_flow.mp4
+/demo/*.webm
+/demo/*.mp4
