@@ -60,3 +60,8 @@ blocked:
     - node
     - perl
     - ruby
+
+trifecta_detection:
+  enabled: true
+  decision: ASK
+  reason: trifecta_detected

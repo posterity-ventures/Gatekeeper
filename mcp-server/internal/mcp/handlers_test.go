@@ -50,8 +50,8 @@ func TestToolsListSafeOnly(t *testing.T) {
 		t.Fatalf("unexpected error: %+v", rerr)
 	}
 	list := result.(ToolsListResult)
-	if len(list.Tools) != 2 {
-		t.Fatalf("expected 2 tools, got %d", len(list.Tools))
+	if len(list.Tools) != 5 {
+		t.Fatalf("expected 5 tools (fs.read, shell.exec, git.commit, git.push, git.pr), got %d", len(list.Tools))
 	}
 	if list.Tools[0].Name != "fs.read" {
 		t.Fatalf("expected fs.read in tool list")

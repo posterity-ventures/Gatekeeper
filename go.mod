@@ -1,10 +1,11 @@
 module gatekeeper
 
-go 1.22
+go 1.24.0
 
 require (
 	github.com/prometheus/client_golang v1.18.0
-	golang.org/x/mod v0.14.0
+	golang.org/x/mod v0.32.0
+	golang.org/x/text v0.34.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 

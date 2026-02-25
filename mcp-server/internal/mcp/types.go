@@ -76,16 +76,22 @@ type ApprovalWaitResult struct {
 }
 
 type Action struct {
-	Tool      string            `json:"tool"`
-	Argv      []string          `json:"argv,omitempty"`
-	Path      string            `json:"path,omitempty"`
-	DataB64   string            `json:"data_b64,omitempty"`
-	URL       string            `json:"url,omitempty"`
-	Method    string            `json:"method,omitempty"`
-	Headers   map[string]string `json:"headers,omitempty"`
-	BodyB64   string            `json:"body_b64,omitempty"`
-	SessionID string            `json:"session_id,omitempty"`
-	AgentID   string            `json:"agent_id,omitempty"`
+	Tool          string            `json:"tool"`
+	Argv          []string          `json:"argv,omitempty"`
+	Path          string            `json:"path,omitempty"`
+	DataB64       string            `json:"data_b64,omitempty"`
+	URL           string            `json:"url,omitempty"`
+	Method        string            `json:"method,omitempty"`
+	Headers       map[string]string `json:"headers,omitempty"`
+	BodyB64       string            `json:"body_b64,omitempty"`
+	SessionID     string            `json:"session_id,omitempty"`
+	AgentID       string            `json:"agent_id,omitempty"`
+	CommitMessage string            `json:"commit_message,omitempty"`
+	Branch        string            `json:"branch,omitempty"`
+	Files         []string          `json:"files,omitempty"`
+	PRTitle       string            `json:"pr_title,omitempty"`
+	PRBody        string            `json:"pr_body,omitempty"`
+	PRBase        string            `json:"pr_base,omitempty"`
 }
 
 type Scope struct {
@@ -120,11 +126,12 @@ type ApprovalInfo struct {
 }
 
 type SubmitResponse struct {
-	Decision   string         `json:"decision"`
-	Risk       string         `json:"risk"`
-	Reason     string         `json:"reason"`
-	RuleHits   []string       `json:"rule_hits"`
-	ActionHash string         `json:"action_hash,omitempty"`
-	ApprovalID string         `json:"approval_id,omitempty"`
-	Result     map[string]any `json:"result,omitempty"`
+	Decision          string         `json:"decision"`
+	Risk              string         `json:"risk"`
+	Reason            string         `json:"reason"`
+	RuleHits          []string       `json:"rule_hits"`
+	ActionHash        string         `json:"action_hash,omitempty"`
+	ApprovalID        string         `json:"approval_id,omitempty"`
+	Result            map[string]any `json:"result,omitempty"`
+	InjectionFindings any            `json:"injection_findings,omitempty"`
 }

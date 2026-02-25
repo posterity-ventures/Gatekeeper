@@ -10,7 +10,23 @@ bin/
 /rulepacks/dev-pubkey/private_key
 /rulepacks/dev-pubkey/key.pem
 .gocache/
+/gatekeeper
+/gatekeeper-unified
 STATUS.md
 hello.txt
 .github/pr/
 scripts/trifecta-fixture/certs/
+
+# Test artifacts
+audit.jsonl
+gk
+workspace/
+playwright-report/
+test-results/
+*-test.png
+*-test-*.png
+gatekeeper-unified-test
+docs/designs/screenshots/
+
+# Local scripts (not for public repo)
+scripts/moltbook_loop.py

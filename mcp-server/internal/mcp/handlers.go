@@ -171,6 +171,27 @@ func toolCallToAction(p ToolCallParams) (Action, error) {
 		} else if body != "" {
 			action.BodyB64 = base64.StdEncoding.EncodeToString([]byte(body))
 		}
+	case "git.commit":
+		msg, err := getString(p.Arguments, "message")
+		if err != nil || strings.TrimSpace(msg) == "" {
+			return Action{}, errInvalidParams
+		}
+		action.CommitMessage = msg
+		files, _ := getStringSlice(p.Arguments, "files")
+		action.Files = files
+	case "git.push":
+		branch, _ := getOptionalString(p.Arguments, "branch")
+		action.Branch = branch
+	case "git.pr":
+		title, err := getString(p.Arguments, "title")
+		if err != nil || strings.TrimSpace(title) == "" {
+			return Action{}, errInvalidParams
+		}
+		action.PRTitle = title
+		body, _ := getOptionalString(p.Arguments, "body")
+		action.PRBody = body
+		base, _ := getOptionalString(p.Arguments, "base")
+		action.PRBase = base
 	default:
 		return Action{}, errInvalidParams
 	}

@@ -1,0 +1,53 @@
+name: Feature Request
+description: Suggest a new feature or enhancement
+title: "[Feature] "
+labels:
+  - enhancement
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting a feature. Describe the problem and your proposed solution.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or motivation
+      description: What limitation or gap prompted this request?
+      placeholder: There is no way to express per-domain egress allow-lists in rulepack YAML.
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: What should Gatekeeper do instead?
+      placeholder: Add an `egress.allowed_domains` field to the policy schema.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: What workarounds have you tried?
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Feature area
+      options:
+        - Policy engine
+        - Approval flow
+        - Sandbox / runner
+        - Audit / metrics
+        - MCP adapter
+        - REST API
+        - Agent integration
+        - CLI / config
+        - Documentation
+        - Other
+    validations:
+      required: true

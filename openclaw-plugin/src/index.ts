@@ -231,7 +231,7 @@ export default function registerGatekeeperTools(api: OpenClawApi) {
   const tokenStore: TokenStore = new Map()
 
   api.registerTool({
-    name: "gk.shell.exec",
+    name: "gk_shell_exec",
     description: "Execute a shell command via Gatekeeper sandbox",
     parameters: Type.Object(
       {
@@ -270,7 +270,7 @@ export default function registerGatekeeperTools(api: OpenClawApi) {
   })
 
   api.registerTool({
-    name: "gk.fs.read",
+    name: "gk_fs_read",
     description: "Read a file via Gatekeeper (path relative to workspace root)",
     parameters: Type.Object(
       {
@@ -304,7 +304,7 @@ export default function registerGatekeeperTools(api: OpenClawApi) {
   })
 
   api.registerTool({
-    name: "gk.fs.write",
+    name: "gk_fs_write",
     description: "Write a file via Gatekeeper (path relative to workspace root)",
     parameters: Type.Object(
       {
@@ -339,7 +339,7 @@ export default function registerGatekeeperTools(api: OpenClawApi) {
   })
 
   api.registerTool({
-    name: "gk.net.fetch",
+    name: "gk_net_fetch",
     description: "Fetch a URL via Gatekeeper egress proxy",
     parameters: Type.Object(
       {
