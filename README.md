@@ -40,7 +40,11 @@ sudo mv gatekeeper /usr/local/bin/
 
 ## Quickstart with OpenClaw (Recommended)
 
-OpenClaw is fully managed by Gatekeeper — no manual configuration needed.
+OpenClaw is managed by Gatekeeper as a sandboxed child process. You need OpenClaw installed first:
+
+```bash
+npm install -g openclaw
+```
 
 **Step 1 — Set up Gatekeeper (first time only):**
 
