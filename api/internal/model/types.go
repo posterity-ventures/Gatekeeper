@@ -77,6 +77,7 @@ type Approval struct {
 	ID                 string         `json:"id"`
 	Action             Action         `json:"action"`
 	ActionHash         string         `json:"action_hash"`
+	Origin             string         `json:"origin,omitempty"`
 	Risk               string         `json:"risk"`
 	Reason             string         `json:"reason,omitempty"`
 	RuleHits           []string       `json:"rule_hits"`

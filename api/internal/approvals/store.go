@@ -19,6 +19,10 @@ func NewStore() *Store {
 }
 
 func (s *Store) Create(action model.Action, actionHash string, risk string, reason string, ruleHits []string) model.Approval {
+	return s.CreateWithOrigin(action, actionHash, risk, reason, ruleHits, "")
+}
+
+func (s *Store) CreateWithOrigin(action model.Action, actionHash string, risk string, reason string, ruleHits []string, origin string) model.Approval {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id := randomID()
@@ -26,6 +30,7 @@ func (s *Store) Create(action model.Action, actionHash string, risk string, reas
 		ID:         id,
 		Action:     action,
 		ActionHash: actionHash,
+		Origin:     origin,
 		Risk:       risk,
 		Reason:     reason,
 		RuleHits:   ruleHits,
