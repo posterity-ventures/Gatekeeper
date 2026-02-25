@@ -96,19 +96,20 @@ Every attempted action generates:
 3. Policy engine evaluates Action:
    - rules match → risk level (SAFE/SENSITIVE/DISRUPTIVE/BLOCKED)
    - deterministic decision (ALLOW/ASK/DENY)
-4. If ALLOW:
+4. Post-policy monotone escalation checks run (for example trifecta escalation can raise `ALLOW` to `ASK` for exfiltration actions).
+5. If ALLOW:
    - verify covered by allowlist or token
    - execute in sandbox
-5. If ASK:
+6. If ASK:
    - enqueue approval request
    - emit event to UI + increment metrics
    - wait for approve/deny
-6. If approved:
+7. If approved:
    - mint capability token (scoped + ttl + uses)
    - execute in sandbox
-7. If denied:
+8. If denied:
    - return denial to agent
-8. Always:
+9. Always:
    - write audit event
    - emit UI event
    - update metrics
@@ -175,6 +176,7 @@ Append-only JSONL log:
 - action attempt and outcome
 - approval and token issuance events
 - ruleset update events
+- escalation events (for example `trifecta_escalation`)
 Redact secrets and truncate payloads.
 
 ### 4.5 Metrics + events

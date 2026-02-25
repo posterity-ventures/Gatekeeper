@@ -11,6 +11,24 @@ import (
 var errBlockedHost = errors.New("blocked_host")
 
 func ResolveAndFilter(ctx context.Context, host string) ([]netip.Addr, error) {
+	addrs, err := ResolveRaw(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]netip.Addr, 0, len(addrs))
+	for _, ip := range addrs {
+		if IsBlockedIP(ip) {
+			return nil, errBlockedHost
+		}
+		out = append(out, ip)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("dns_failed")
+	}
+	return out, nil
+}
+
+func ResolveRaw(ctx context.Context, host string) ([]netip.Addr, error) {
 	if host == "" {
 		return nil, errors.New("invalid_host")
 	}
@@ -22,9 +40,6 @@ func ResolveAndFilter(ctx context.Context, host string) ([]netip.Addr, error) {
 		addr, ok := netip.AddrFromSlice(ip)
 		if !ok {
 			return nil, errors.New("invalid_ip")
-		}
-		if isBlockedIP(addr) {
-			return nil, errBlockedHost
 		}
 		return []netip.Addr{addr}, nil
 	}
@@ -38,9 +53,6 @@ func ResolveAndFilter(ctx context.Context, host string) ([]netip.Addr, error) {
 		if !ok {
 			continue
 		}
-		if isBlockedIP(ip) {
-			return nil, errBlockedHost
-		}
 		out = append(out, ip)
 	}
 	if len(out) == 0 {
@@ -49,7 +61,7 @@ func ResolveAndFilter(ctx context.Context, host string) ([]netip.Addr, error) {
 	return out, nil
 }
 
-func isBlockedIP(addr netip.Addr) bool {
+func IsBlockedIP(addr netip.Addr) bool {
 	if !addr.IsGlobalUnicast() {
 		return true
 	}

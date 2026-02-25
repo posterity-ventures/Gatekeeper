@@ -67,6 +67,9 @@ services:
       GK_EGRESS_ALLOWED_DOMAINS: "${GK_EGRESS_ALLOWED_DOMAINS:-example.com,mcp-server}"
       GK_EGRESS_ALLOWED_METHODS: "${GK_EGRESS_ALLOWED_METHODS:-GET}"
       GK_EGRESS_ALLOWED_CIDRS: "${GK_EGRESS_ALLOWED_CIDRS:-}"
+      GK_EGRESS_CA_CERT_PATH: "${GK_EGRESS_CA_CERT_PATH:-}"
+    volumes:
+      - ./scripts/trifecta-fixture/certs/ca.crt:/app/certs/trifecta-ca.crt:ro
     expose:
       - "7080"
     networks:
@@ -98,10 +101,24 @@ services:
     environment:
       GK_API_BASE: "http://gatekeeper-api:8080"
       GK_TEST_SUITE: "${GK_TEST_SUITE:-default}"
+      GK_TRIFECTA_FETCH_URL: "${GK_TRIFECTA_FETCH_URL:-}"
     depends_on:
       - gatekeeper-api
     networks:
       - gk_agent_net
+
+  trifecta-fixture:
+    image: nginx:1.27-alpine
+    profiles: ["trifecta"]
+    volumes:
+      - ./scripts/trifecta-fixture/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./scripts/trifecta-fixture/certs/server.crt:/etc/nginx/certs/server.crt:ro
+      - ./scripts/trifecta-fixture/certs/server.key:/etc/nginx/certs/server.key:ro
+    expose:
+      - "9443"
+    networks:
+      gk_egress_net:
+        ipv4_address: 172.31.250.10
 
   openclaw:
     image: ${OPENCLAW_IMAGE:-alpine/openclaw:latest}
@@ -154,6 +171,9 @@ networks:
     internal: true
   gk_egress_net:
     internal: false
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
 
 volumes:
   gk_audit:
