@@ -27,3 +27,6 @@ test-results/
 *-test-*.png
 gatekeeper-unified-test
 docs/designs/screenshots/
+
+# Local scripts (not for public repo)
+scripts/moltbook_loop.py

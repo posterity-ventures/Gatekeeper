@@ -1,0 +1,81 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Gatekeeper
+title: "[Bug] "
+labels:
+  - bug
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Please fill in as much detail as possible.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug.
+      placeholder: When I submit an action via /v1/actions/submit, Gatekeeper returns 500 instead of a policy decision.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+      placeholder: Expected a JSON response with `decision: "ALLOW"`.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start Gatekeeper with `gatekeeper run --workspace /tmp/test`
+        2. POST to /v1/actions/submit with body {...}
+        3. See error
+    validations:
+      required: true
+
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      description: Which agent were you using?
+      options:
+        - Claude Code
+        - Cline
+        - Continue
+        - Aider
+        - OpenClaw
+        - Direct API / MCP
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Gatekeeper version
+      placeholder: v0.1.0 or commit SHA
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: OS
+      options:
+        - macOS
+        - Linux
+        - Windows
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or output
+      description: Paste any relevant log lines (redact secrets).
+      render: text
