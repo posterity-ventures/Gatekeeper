@@ -7,6 +7,8 @@
 
 When an AI agent wants to delete a file, run a command, or send a network request — Gatekeeper intercepts it and asks for your approval. You decide what gets through. Everything is logged.
 
+Unlike blocklists that check each action in isolation, Gatekeeper tracks **behavioral patterns across the entire session**. If your agent reads credentials, then fetches from the internet, then tries to make a network call — that combination is an exfiltration pattern. Gatekeeper catches it and holds the action for your review, even if each step would normally be allowed.
+
 Works with **OpenClaw**, Claude Code, Cline, Aider, and Continue.
 
 ---
@@ -87,6 +89,8 @@ OpenClaw / your agent
 - **Ask** — Gatekeeper pauses and waits for your approval
 - **Deny** — blocked outright, agent is told no
 - **Blocked** — hard stop, cannot be overridden even with approval
+
+**Behavioral escalation:** Gatekeeper watches what the agent has done across the whole session. If it detects the combination of reading sensitive files + ingesting external content + attempting network egress, it automatically upgrades any Allow to Ask — regardless of the specific files or URLs involved. This catches the exfiltration pattern that per-action rules miss.
 
 ---
 
